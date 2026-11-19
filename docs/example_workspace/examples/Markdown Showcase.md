@@ -32,7 +32,7 @@ flowchart LR
 
 - [ ] Toggle this checkbox in the right pane.
 - Select and copy text from this page.
-- Open [[people/Laura Stein]] without replacing the editor.
+- Open [[people/Helen Stein]] without replacing the editor.
 - Paste a local image into this page in the editor; Logtext stores it in `media/` and inserts the Markdown reference.
 
 > Markdown files remain the source of truth. Every interaction on this page updates ordinary Markdown that can be opened in another editor.

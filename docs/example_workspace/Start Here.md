@@ -1,6 +1,6 @@
 # Start Here
 
-This workspace follows Laura Stein as she turns a warehouse queue problem into a decision for [[meetings/Ops Steering]]. It is small enough to explore in about ten minutes.
+This workspace follows Helen Stein as she turns a warehouse queue problem into a decision for [[meetings/Ops Steering]]. It is small enough to explore in about ten minutes.
 
 When you open the workspace, Logtext creates today's journal in the middle editor and keeps this guide in the right pane. That is the intended starting point: capture in the middle, retain context on the right.
 
@@ -11,7 +11,7 @@ Add this block to today's journal. Start each wiki link and choose the full path
 ```md
 - Gate 4 follow-up
   - project:: [[projects/DockFlow Hamburg]]
-  - owner:: [[people/Nadine Vogt]]
+  - owner:: [[people/Anna Vogt]]
   - TODO [#A] Confirm the gate owner before [[meetings/Ops Steering]].
 ```
 
@@ -31,7 +31,7 @@ If this guide is no longer visible, press `Cmd/Ctrl+P`, type `Start Here`, and u
 
 Press `Cmd/Ctrl+P`, search for `DockFlow`, and press `Enter` to open [[projects/DockFlow Hamburg]] in the editor. Its Linked References collect the dated journal notes that mention the project.
 
-Tab to a backlink's `Edit` button and press `Enter` to return to the precise capture that created it. Then try Quick Open again with `Nadine` to see that matching uses both page names and full paths.
+Tab to a backlink's `Edit` button and press `Enter` to return to the precise capture that created it. Then try Quick Open again with `Anna` to see that matching uses both page names and full paths.
 
 ## 4. Review work across the workspace
 

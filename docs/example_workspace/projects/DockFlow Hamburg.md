@@ -8,17 +8,17 @@ DockFlow Hamburg improves gate assignment, queue transparency, and shift handove
   - Clear gate ownership during shift handover.
 
 - Main context
-  - Project lead: [[people/Laura Stein]].
-  - Operational owner: [[people/Nadine Vogt]].
+  - Project lead: [[people/Helen Stein]].
+  - Operational owner: [[people/Anna Vogt]].
   - Steering sponsor: [[people/Martin Keller]].
 
 - Gate 4 workstream
   - project:: [[projects/DockFlow Hamburg]]
-  - owner:: [[people/Nadine Vogt]]
+  - owner:: [[people/Anna Vogt]]
   - area:: Hamburg
   - DONE Collect late-shift waiting-time samples.
     - status-changed-at:: 2026-08-28T14:30:00Z
   - TODO [#B] Establish the waiting-time baseline for inbound and outbound trucks.
   - TODO Draft the gate-owner trial proposal.
-    - owner:: [[people/Laura Stein]]
+    - owner:: [[people/Helen Stein]]
   - TODO Add handover issues to [[meetings/Warehouse Hamburg Sync]].
