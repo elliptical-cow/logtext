@@ -4,24 +4,15 @@
   <img src="assets/branding/logtext-wordmark.png" alt="Logtext — Write logs. Build context." width="720" />
 </p>
 
-Logtext is a personal work journal for people who lead projects. Capture
-decisions and follow-ups as you take meeting notes. Before the next conversation,
-find the open tasks by person and jump back to what was discussed. Your journal,
-notes, and tasks live in local Markdown files.
+Logtext is a local Markdown workspace for people who lead projects, keep track
+of several topics at once, or work with many stakeholders.
+
+Capture meeting notes, decisions, and follow-ups in your daily journal. Link them
+to the people, projects, and topics they concern. Before a meeting or project
+review, find open tasks by person or project and jump back to the original notes.
 
 [Download Logtext](https://github.com/elliptical-cow/logtext/releases/latest) ·
-[Try the Gate 4 case](#try-the-gate-4-case)
-
-## Who takes over Gate 4?
-
-Helen Stein leads the DockFlow Hamburg project. She's about to meet Anna Vogt
-again. What did Anna agree to check about the shift handover, and why did it
-matter?
-
-Helen opens Task Overview and finds the follow-up under Anna's name. She clicks
-it to read the original journal note on the right, where she can see what
-happened during the handover. The task already has Anna and DockFlow Hamburg as
-context because it sits under the same meeting block in the journal.
+[Try the example workspace](#try-the-example-workspace)
 
 ## Main Features
 
@@ -78,16 +69,16 @@ especially when testing file operations.
 
 See the [manual](docs/manual.md#installation) for more detail.
 
-## Try the Gate 4 case
+## Try the example workspace
 
 On GitHub, choose **Code > Download ZIP** and extract it, or use your local
 checkout. In Logtext, choose **File > Open Workspace Folder...** and select the
 included [`docs/example_workspace`](docs/example_workspace) folder.
 
 The [Start Here](docs/example_workspace/Start%20Here.md) guide opens on the
-right and today's journal opens in the middle. Follow the short walkthrough to
-find Anna's promise and read the original note. Then try adding a follow-up of
-your own.
+right and today's journal opens in the middle. In the walkthrough, you'll find
+Anna's open follow-up about a shift handover at Gate 4. Open the original
+meeting note to see why it matters, then add a follow-up of your own.
 
 For your own notes, open a folder of Markdown files or an empty folder. Logtext
 opens or creates today's journal in `journal/`.
@@ -97,8 +88,8 @@ opens or creates today's journal in `journal/`.
 ```md
 # Page title
 
-- Link to [[projects/DockFlow Hamburg]]
-- TODO [#A] Confirm who takes over Gate 4 at shift change.
+- Link to [[projects/Rollout]]
+- TODO [#A] Confirm the next milestone.
 - [ ] Plain checkbox
 
 Inline formula: $E = mc^2$
