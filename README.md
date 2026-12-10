@@ -4,52 +4,24 @@
   <img src="assets/branding/logtext-wordmark.png" alt="Logtext — Write logs. Build context." width="720" />
 </p>
 
-Built for local, personal knowledge management with project and task management in
-mind. Capture meeting notes, decisions, project thoughts, risks, follow-ups, and open
-questions without deciding up front where every fragment belongs.
+Logtext is a personal work journal for people who lead projects. Capture
+decisions and follow-ups as you take meeting notes. Before the next conversation,
+find the open tasks by person and jump back to what was discussed. Your journal,
+notes, and tasks live in local Markdown files.
 
-> Capture first. Structure later. Files forever.
-> 
-## Goals
-- frictionless daily capture in local Markdown files
-- context through wiki links, semantic tags, and backlinks
-- a simple task and to-do workflow
-- direct paste for screenshots and other images
-- rendered LaTeX formulas and Mermaid diagrams
-- no proprietary storage format for primary content
+[Download Logtext](https://github.com/elliptical-cow/logtext/releases/latest) ·
+[Try the Gate 4 case](#try-the-gate-4-case)
 
-Logtext is inspired by Org mode and Logseq. Ordinary Markdown files remain the
-source of truth.
+## Who takes over Gate 4?
 
-This README describes Logtext **0.9.1**. See the
-[changelog](CHANGELOG.md#091) for changes since `0.9.0`.
+Helen Stein leads the DockFlow Hamburg project. She's about to meet Anna Vogt
+again. What did Anna agree to check about the shift handover, and why did it
+matter?
 
-![Logtext workspace with journal editor and linked references](docs/assets/logtext-workspace.png)
-
-
-## Workflow
-
-Start in today's journal and write in blocks:
-
-```md
-- Meeting with [[people/Katja]]
-  - [[projects/Rollout]] may be delayed
-  - TODO agree new rollout date
-```
-
-People, projects, and other entities can be referenced before their pages
-exist. Opening `[[projects/Rollout]]` later shows linked references from
-journals, project notes, and other pages, including their surrounding blocks.
-
-```text
-Capture -> Connect -> Structure -> Retrieve
-```
-
-instead of:
-
-```text
-Create database -> define schema -> create document -> fill fields
-```
+Helen opens Task Overview and finds the follow-up under Anna's name. She clicks
+it to read the original journal note on the right, where she can see what
+happened during the handover. The task already has Anna and DockFlow Hamburg as
+context because it sits under the same meeting block in the journal.
 
 ## Main Features
 
@@ -106,30 +78,27 @@ especially when testing file operations.
 
 See the [manual](docs/manual.md#installation) for more detail.
 
-## Quick Start
+## Try the Gate 4 case
 
-1. Start Logtext.
-2. Open a folder with `File > Open Workspace Folder...`.
-3. Logtext opens or creates today's page in `journal/`.
-4. Capture notes in blocks and connect people, projects, or topics with
-   `[[page]]` or `#page`.
-5. Add tasks with states such as `TODO`, `INPROGRESS`, `WAITING`, and `DONE`.
-6. Open a linked page to review its backlinks and surrounding context.
-7. Use Task Overview to filter, group, and revisit open work across the
-   workspace.
+On GitHub, choose **Code > Download ZIP** and extract it, or use your local
+checkout. In Logtext, choose **File > Open Workspace Folder...** and select the
+included [`docs/example_workspace`](docs/example_workspace) folder.
 
-A ready-to-open workspace is included in
-[`docs/example_workspace`](docs/example_workspace). Open the folder in Logtext
-and begin with [Start Here](docs/example_workspace/Start%20Here.md).
+The [Start Here](docs/example_workspace/Start%20Here.md) guide opens on the
+right and today's journal opens in the middle. Follow the short walkthrough to
+find Anna's promise and read the original note. Then try adding a follow-up of
+your own.
+
+For your own notes, open a folder of Markdown files or an empty folder. Logtext
+opens or creates today's journal in `journal/`.
 
 ## Markdown Syntax
 
 ```md
 # Page title
 
-- Link to [[projects/Project Alpha]]
-- Compact link to #people/Katja
-- TODO [#A] Prepare project review
+- Link to [[projects/DockFlow Hamburg]]
+- TODO [#A] Confirm who takes over Gate 4 at shift change.
 - [ ] Plain checkbox
 
 Inline formula: $E = mc^2$
@@ -190,7 +159,7 @@ release workflow.
 - [User manual](docs/manual.md)
 - [Logseq import guide](docs/logseq-import.md)
 - [Example workspace](docs/example_workspace)
-- [Change log](CHANGELOG.md)
+- [Changelog for 0.9.1](CHANGELOG.md#091)
 - [Contributing](CONTRIBUTING.md)
 - [Developer notes](docs/dev-notes.md)
 - [Performance baselines](docs/performance-baselines.md)
