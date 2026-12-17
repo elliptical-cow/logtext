@@ -239,6 +239,7 @@
           onCheckboxToggle={(line, checked) =>
             void toggleCheckboxForPath($rightPaneStore.path, line, checked)}
           onOpenWikiLink={openWikiTarget}
+          enableWikiLinkEditorShortcut
           onOpenSourceLineInEditor={(line) =>
             $rightPaneStore.path && openCurrentLineInEditor($rightPaneStore.path, line)}
           sourceLineMenuTargets={["editor"]}
@@ -264,6 +265,7 @@
           onWikiLink={(target) => openWikiTarget(target, "right")}
           onMissingWikiLink={requestMissingPage}
           onOpenWikiLink={openWikiTarget}
+          enableWikiLinkEditorShortcut
           onOpenSourceInEditor={openBacklinkInEditor}
           onOpenSourceLineInEditor={openBacklinkLineInEditor}
           sourceLineMenuTargets={["editor"]}

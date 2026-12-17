@@ -57,6 +57,7 @@
   export let onMissingWikiLink: (target: string) => void = () => {};
   export let onCheckboxToggle: (line: number, checked: boolean) => void = () => {};
   export let onOpenWikiLink: (target: string, targetPane: LinkTargetPane) => void = () => {};
+  export let enableWikiLinkEditorShortcut = false;
   export let onOpenSourceLineInEditor: (line: number) => void = () => {};
   export let onOpenSourceLineInRightPane: (line: number) => void = () => {};
   export let sourceLineMenuTargets: Array<"editor" | "right"> = [];
@@ -411,7 +412,12 @@
     }
 
     event.preventDefault();
-    onWikiLink(decodeURIComponent(href.slice("logtext:".length)));
+    const target = decodeURIComponent(href.slice("logtext:".length));
+    if (enableWikiLinkEditorShortcut && (event.ctrlKey || event.metaKey)) {
+      onOpenWikiLink(target, "editor");
+    } else {
+      onWikiLink(target);
+    }
   }
 
   function handleContextMenu(event: MouseEvent) {
@@ -775,12 +781,16 @@
     </div>
     <button
       type="button"
+      class:context-menu-action={enableWikiLinkEditorShortcut}
       role="menuitem"
       data-menu-key="e"
       disabled={!linkContextMenu.exists}
       on:click={openContextLinkInEditor}
     >
-      Follow link in <span class="menu-mnemonic">e</span>ditor
+      <span>Follow link in <span class="menu-mnemonic">e</span>ditor</span>
+      {#if enableWikiLinkEditorShortcut && linkContextMenu.exists}
+        <span class="context-menu-shortcut" aria-hidden="true">Ctrl+Click</span>
+      {/if}
     </button>
     {#if linkContextMenu.line !== null && sourceLineMenuTargets.includes("editor")}
       <button

@@ -342,6 +342,7 @@
           onCheckboxToggle={(line, checked) =>
             void toggleCheckbox(pageView.page.path, line, checked)}
           onOpenWikiLink={onWikiLink}
+          enableWikiLinkEditorShortcut
           onOpenSourceLineInEditor={(line) =>
             onOpenSourceLineInEditor(pageView.page.path, line)}
           sourceLineMenuTargets={["editor"]}
@@ -367,6 +368,7 @@
           onWikiLink={(target) => onWikiLink(target, "right")}
           {onMissingWikiLink}
           onOpenWikiLink={onWikiLink}
+          enableWikiLinkEditorShortcut
           onOpenSourceInEditor={onOpenBacklinkInEditor}
           onOpenSourceLineInEditor={onOpenBacklinkLineInEditor}
           sourceLineMenuTargets={["editor"]}

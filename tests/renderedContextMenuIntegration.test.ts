@@ -13,6 +13,8 @@ const journalFeed = readFileSync(
   join(root, "src/lib/components/JournalFeed.svelte"),
   "utf8",
 );
+const linkedReferences = readFileSync(join(root, "src/lib/components/LinkedReferences.svelte"), "utf8");
+const editorPane = readFileSync(join(root, "src/lib/components/EditorPane.svelte"), "utf8");
 const styles = readFileSync(join(root, "src/styles.css"), "utf8");
 
 test("offers only opposite-pane navigation for rendered links", () => {
@@ -28,6 +30,24 @@ test("offers only opposite-pane navigation for rendered links", () => {
   assert.ok(linkMenu.indexOf("Follow link in") < linkMenu.indexOf("how line in editor"));
   assert.equal(/Open (?:link )?in [\s\S]*?right pane/.test(linkMenu), false);
   assert.equal(/openContextLink\("right"\)/.test(linkMenu), false);
+});
+
+test("Ctrl or Cmd click follows right-pane wiki links in the editor", () => {
+  const clickHandler = markdownView.slice(
+    markdownView.indexOf("function handleClick("),
+    markdownView.indexOf("function handleContextMenu("),
+  );
+  assert.match(clickHandler, /if \(!href\?\.startsWith\("logtext:"\)\) \{\s*return;/);
+  assert.match(
+    clickHandler,
+    /if \(enableWikiLinkEditorShortcut && \(event\.ctrlKey \|\| event\.metaKey\)\) \{\s*onOpenWikiLink\(target, "editor"\);\s*\} else \{\s*onWikiLink\(target\)/,
+  );
+  for (const component of [rightPane, journalFeed]) {
+    assert.match(component, /<MarkdownView\b(?:(?!\/>)[\s\S])*?\benableWikiLinkEditorShortcut\b/);
+    assert.match(component, /<LinkedReferences\b(?:(?!\/>)[\s\S])*?\benableWikiLinkEditorShortcut\b/);
+  }
+  assert.match(linkedReferences, /<MarkdownView\b(?:(?!\/>)[\s\S])*?\{enableWikiLinkEditorShortcut\}/);
+  assert.doesNotMatch(editorPane, /enableWikiLinkEditorShortcut/);
 });
 
 test("copies only a right-clicked rendered text selection", () => {

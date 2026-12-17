@@ -10,7 +10,7 @@ const editor = readFileSync(
 
 test("keeps task state selection and the normal left-click link behavior intact", () => {
   assert.match(editor, /on:click=\{\(\) => setTaskStatus\(state\)\}/);
-  assert.match(editor, /onOpenWikiLink\(resolved\.path, "editor"\)/);
+  assert.match(editor, /suppressWikiLinkClick = openWikiLinkFromPointerEvent\(event, "editor"\)/);
   assert.equal(/Open in editor/.test(editor), false);
   assert.match(editor, /Follow link in <span class="menu-mnemonic">r<\/span>ight pane/);
 
@@ -21,6 +21,25 @@ test("keeps task state selection and the normal left-click link behavior intact"
   assert.ok(linkMenu.indexOf("Follow link in") < linkMenu.indexOf("Copy "));
   assert.ok(linkMenu.indexOf("Copy ") < linkMenu.indexOf("how line in right pane"));
   assert.match(linkMenu, /on:click=\{openSourceLineInRightPane\}/);
+});
+
+test("routes Ctrl or Cmd clicks on editor wiki links to the right pane before CodeMirror selects text", () => {
+  assert.match(editor, /on:mousedown\|capture=\{handleModifiedWikiLinkMouseDown\}/);
+  assert.match(
+    editor,
+    /function handleModifiedWikiLinkMouseDown[\s\S]*?if \(event\.ctrlKey \|\| event\.metaKey\) \{\s*suppressWikiLinkClick = openWikiLinkFromPointerEvent\(event, "right"\)/,
+  );
+  assert.match(editor, /onOpenWikiLink\(resolved\.path, targetPane\)/);
+});
+
+test("checks that a modified click hits a link rather than snapping from nearby whitespace", () => {
+  assert.match(editor, /targetPane === "right" && !pointerHitsWikiLink\(event, position, link\)/);
+  assert.match(editor, /const adjacent = wikiLinkAtDocumentPosition\(view\.state, position \+ 1\)/);
+  assert.match(editor, /adjacent\?\.from !== position \|\| !pointerHitsWikiLink\(event, position, adjacent\)/);
+  assert.match(editor, /closest\("\.cm-live-wiki-link"\)/);
+  assert.match(editor, /\[position - 1, position\]\.some/);
+  assert.match(editor, /character < link\.from \|\| character >= link\.to/);
+  assert.match(editor, /coordsForChar\(character\)/);
 });
 
 test("composes contextual actions with standard editor actions", () => {

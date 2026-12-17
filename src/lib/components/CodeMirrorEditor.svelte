@@ -626,6 +626,12 @@
     imageContextMenu = { x: event.clientX, y: event.clientY, image };
   }
 
+  function handleModifiedWikiLinkMouseDown(event: MouseEvent) {
+    if (event.ctrlKey || event.metaKey) {
+      suppressWikiLinkClick = openWikiLinkFromPointerEvent(event, "right");
+    }
+  }
+
   function handleEditorMouseDown(event: MouseEvent) {
     if (isBlockFoldMarkerEvent(event)) {
       event.preventDefault();
@@ -641,7 +647,9 @@
       return;
     }
 
-    suppressWikiLinkClick = openWikiLinkFromPointerEvent(event);
+    if (!event.ctrlKey && !event.metaKey) {
+      suppressWikiLinkClick = openWikiLinkFromPointerEvent(event, "editor");
+    }
   }
 
   function handleEditorClick(event: MouseEvent) {
@@ -690,8 +698,12 @@
     return true;
   }
 
-  function openWikiLinkFromPointerEvent(event: MouseEvent) {
-    if (!view || mode !== "live-preview" || disabled || event.button !== 0) {
+  function openWikiLinkFromPointerEvent(event: MouseEvent, targetPane: LinkTargetPane) {
+    if (!view || disabled || event.button !== 0) {
+      return false;
+    }
+
+    if (targetPane === "editor" && mode !== "live-preview") {
       return false;
     }
 
@@ -700,12 +712,28 @@
       return false;
     }
 
-    const link = wikiLinkAtDocumentPosition(view.state, position);
+    let link = wikiLinkAtDocumentPosition(view.state, position);
     if (!link) {
       return false;
     }
 
-    if (activeBlockLineNumbers(view.state).has(view.state.doc.lineAt(position).number)) {
+    if (targetPane === "right" && !pointerHitsWikiLink(event, position, link)) {
+      if (position !== link.to || position >= view.state.doc.length) {
+        return false;
+      }
+
+      // At a shared caret position, the character under the pointer decides.
+      const adjacent = wikiLinkAtDocumentPosition(view.state, position + 1);
+      if (adjacent?.from !== position || !pointerHitsWikiLink(event, position, adjacent)) {
+        return false;
+      }
+      link = adjacent;
+    }
+
+    if (
+      targetPane === "editor" &&
+      activeBlockLineNumbers(view.state).has(view.state.doc.lineAt(position).number)
+    ) {
       return false;
     }
 
@@ -717,8 +745,26 @@
     event.preventDefault();
     event.stopPropagation();
     closeEditorContextMenu();
-    onOpenWikiLink(resolved.path, "editor");
+    onOpenWikiLink(resolved.path, targetPane);
     return true;
+  }
+
+  function pointerHitsWikiLink(event: MouseEvent, position: number, link: WikiLinkAtPosition) {
+    if (event.target instanceof Element && event.target.closest(".cm-live-wiki-link")) {
+      return true;
+    }
+
+    // CodeMirror can return the nearest caret position for clicks in whitespace.
+    return [position - 1, position].some((character) => {
+      if (character < link.from || character >= link.to) {
+        return false;
+      }
+
+      const bounds = view?.coordsForChar(character);
+      return bounds !== null && bounds !== undefined &&
+        event.clientX >= bounds.left && event.clientX <= bounds.right &&
+        event.clientY >= bounds.top && event.clientY <= bounds.bottom;
+    });
   }
 
   function toggleCheckboxFromPointerEvent(event: MouseEvent) {
@@ -1678,6 +1724,7 @@
     aria-label="Markdown editor"
     aria-multiline="true"
     tabindex="-1"
+    on:mousedown|capture={handleModifiedWikiLinkMouseDown}
     on:mousedown={handleEditorMouseDown}
     on:click={handleEditorClick}
     on:keydown={handleEditorContextMenuKey}
@@ -1791,11 +1838,13 @@
       {#if contextLink.resolvedPath && contextLink.resolvedExists}
         <button
           type="button"
+          class="context-menu-action"
           role="menuitem"
           data-menu-key="r"
           on:click={openWikiLinkInRightPane}
         >
-          Follow link in <span class="menu-mnemonic">r</span>ight pane
+          <span>Follow link in <span class="menu-mnemonic">r</span>ight pane</span>
+          <span class="context-menu-shortcut" aria-hidden="true">Ctrl+Click</span>
         </button>
       {/if}
       {#if contextLink.resolvedPath && !contextLink.resolvedExists}

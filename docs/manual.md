@@ -709,6 +709,10 @@ Editor examples:
 - task keywords: Status, Priority, Show line in right pane
 - blocks: block-specific formatting and navigation
 
+Ctrl+click an existing wiki link to open its target in the other pane. On
+macOS, use Cmd+click. In the editor this works in source mode and live preview.
+In the right pane it also works in the journal feed and linked references.
+
 Right-pane examples:
 
 - Copy selected text

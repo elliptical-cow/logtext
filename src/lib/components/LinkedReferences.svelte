@@ -17,6 +17,7 @@
   export let onWikiLink: (target: string) => void;
   export let onMissingWikiLink: (path: string) => void;
   export let onOpenWikiLink: (target: string, targetPane: LinkTargetPane) => void = () => {};
+  export let enableWikiLinkEditorShortcut = false;
   export let onOpenSourceInEditor: (backlink: BacklinkView) => void;
   export let onOpenSourceLineInEditor: (backlink: BacklinkView, line: number) => void = () => {};
   export let onOpenSourceLineInRightPane: (backlink: BacklinkView, line: number) => void = () => {};
@@ -172,6 +173,7 @@
                 onCheckboxToggle={(line, checked) =>
                   onCheckboxToggle(backlink.sourcePath, line, checked)}
                 {onOpenWikiLink}
+                {enableWikiLinkEditorShortcut}
                 onOpenSourceLineInEditor={(line) => onOpenSourceLineInEditor(backlink, line)}
                 onOpenSourceLineInRightPane={(line) =>
                   onOpenSourceLineInRightPane(backlink, line)}
