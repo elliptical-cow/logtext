@@ -1,11 +1,11 @@
-# Laura Stein
+# Helen Stein
 
 Senior Operations Project Lead.
 
 - Current responsibilities
   - Lead [[projects/SlotPilot]] and [[projects/DockFlow Hamburg]].
   - Prepare decisions for [[people/Martin Keller]].
-  - Turn [[people/Nadine Vogt]]'s operational evidence into a clear steering recommendation.
+  - Turn [[people/Anna Vogt]]'s operational evidence into a clear steering recommendation.
 
 - Logtext workflow
   - Capture daily notes in `journal/`.

@@ -1,8 +1,8 @@
 # Warehouse Hamburg Sync
 
 - Attendees
-  - [[people/Nadine Vogt]]
-  - [[people/Laura Stein]]
+  - [[people/Anna Vogt]]
+  - [[people/Helen Stein]]
 
 - Standing topics
   - [[projects/DockFlow Hamburg]]

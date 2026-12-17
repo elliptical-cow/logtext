@@ -2,7 +2,7 @@
 
 - Attendees
   - [[people/Martin Keller]]
-  - [[people/Laura Stein]]
+  - [[people/Helen Stein]]
 
 - Standing topics
   - [[projects/SlotPilot]]
