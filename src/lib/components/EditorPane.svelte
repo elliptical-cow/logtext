@@ -123,9 +123,9 @@
     }
   }
 
-  function toggleBacklinkCheckbox(path: string, line: number, previousChecked: boolean) {
+  function toggleBacklinkCheckbox(path: string, line: number, previousChecked: boolean, sourceHash: string) {
     void finishBacklinkMutation(
-      mutationOperations.toggleCheckbox(path, line, previousChecked),
+      mutationOperations.toggleCheckbox(path, line, previousChecked, sourceHash),
     );
   }
 
@@ -134,9 +134,10 @@
     line: number,
     currentStatus: string,
     nextStatus: string,
+    sourceHash: string,
   ) {
     void finishBacklinkMutation(
-      mutationOperations.setTaskStatus(path, line, currentStatus, nextStatus),
+      mutationOperations.setTaskStatus(path, line, currentStatus, nextStatus, sourceHash),
     );
   }
 
@@ -145,9 +146,10 @@
     line: number,
     currentPriority: string | null,
     nextPriority: string | null,
+    sourceHash: string,
   ) {
     void finishBacklinkMutation(
-      mutationOperations.setTaskPriority(path, line, currentPriority, nextPriority),
+      mutationOperations.setTaskPriority(path, line, currentPriority, nextPriority, sourceHash),
     );
   }
 

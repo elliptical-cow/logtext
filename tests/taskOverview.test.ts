@@ -37,6 +37,7 @@ function task(overrides: Partial<TaskItem> = {}): TaskItem {
     line: 1,
     status: "TODO",
     priority: null,
+    sourceHash: "fixture",
     sourceHeadings: [],
     parentBlocks: [],
     linkedPages: [],

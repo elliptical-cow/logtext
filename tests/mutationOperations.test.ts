@@ -44,7 +44,7 @@ function harness(editor: EditorState) {
     },
     toggleCheckbox: async (path, line) => {
       calls.push(`disk-checkbox:${path}:${line}`);
-      return { path, line, checked: true };
+      return { path, line, checked: true, sourceHash: "fixture" };
     },
     updateTaskStatus: async (path, line, currentStatus, nextStatus, changedAt) => {
       calls.push(`disk-status:${path}:${line}:${currentStatus}->${nextStatus}:${changedAt}`);
@@ -89,6 +89,20 @@ function editorState(path: string | null): EditorState {
     error: null,
   };
 }
+
+test("refuses a stale rendered target before editing or recording undo", async () => {
+  const editor = editorState("Inbox.md");
+  editor.contentHash = "saved";
+  editor.dirty = true;
+  const { calls, dependencies, undoOperations } = harness(editor);
+  const operations = createMutationOperations(dependencies);
+  assert.equal((await operations.toggleCheckbox("Inbox.md", 2, false, "saved")).status, "failed");
+  editor.dirty = false;
+  assert.equal((await operations.setTaskStatus("Inbox.md", 2, "TODO", "DONE", "old")).status, "failed");
+  assert.equal((await operations.setTaskPriority("Inbox.md", 2, null, "A", "old")).status, "failed");
+  assert.deepEqual(calls, []);
+  assert.deepEqual(undoOperations, []);
+});
 
 test("coordinates an editor-backed checkbox change in one operation", async () => {
   const editor = editorState("Inbox.md");
@@ -230,7 +244,7 @@ test("returns a contextual failure when a disk mutation is rejected", async () =
     status: "failed",
     error: "Could not change task priority: line changed externally",
   });
-  assert.deepEqual(calls, ["isolate", "isolate"]);
+  assert.deepEqual(calls, ["isolate", "refresh-tasks", "refresh-right", "isolate"]);
   assert.deepEqual(undoOperations, []);
 });
 
@@ -296,6 +310,7 @@ function task(path: string, line: number, status: string, priority: string | nul
     line,
     status,
     priority,
+    sourceHash: "fixture",
     sourceHeadings: [],
     parentBlocks: [],
     linkedPages: [],

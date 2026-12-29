@@ -30,6 +30,7 @@ pub(crate) fn get_page_view_from_workspace(
     sort_backlinks_by_navigation_order(&mut backlinks, workspace);
 
     Ok(PageViewDto {
+        source_hash: crate::page_io::content_hash(&content),
         page: page_summary(page),
         content,
         backlinks: backlinks.into_iter().map(backlink_view).collect(),

@@ -310,6 +310,7 @@
       task.line,
       task.status,
       newStatus,
+      task.sourceHash,
     );
     localError = result.error;
     updatingTaskKey = null;
@@ -328,6 +329,7 @@
       task.line,
       task.priority,
       nextPriority,
+      task.sourceHash,
     );
     localError = result.error;
     updatingTaskKey = null;

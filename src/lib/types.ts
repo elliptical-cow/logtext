@@ -38,6 +38,7 @@ export type SavePageResult =
     };
 
 export type BacklinkView = {
+  sourceHash: string;
   sourcePath: string;
   sourceTitle: string;
   sourceHeadings: string[];
@@ -47,6 +48,7 @@ export type BacklinkView = {
 };
 
 export type PageView = {
+  sourceHash: string;
   page: PageSummary;
   content: string;
   backlinks: BacklinkView[];
@@ -125,6 +127,7 @@ export type TaskAttribute = {
 };
 
 export type TaskItem = {
+  sourceHash: string;
   path: string;
   title: string;
   line: number;
@@ -149,6 +152,7 @@ export type UpdateTaskPriorityResult = {
 };
 
 export type ToggleCheckboxResult = {
+  sourceHash: string;
   path: string;
   line: number;
   checked: boolean;

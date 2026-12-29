@@ -8,6 +8,7 @@ const backlinks: BacklinkView[] = [
   {
     sourcePath: "journal/2026-08-09.md",
     sourceTitle: "2026-08-09",
+    sourceHash: "fixture",
     sourceHeadings: ["Daily"],
     blockMarkdown: "- TODO Call [[Team]]\n  - Prepare notes",
     lineNumbers: [4, 5],
@@ -16,6 +17,7 @@ const backlinks: BacklinkView[] = [
   {
     sourcePath: "journal/2026-08-09.md",
     sourceTitle: "2026-08-09",
+    sourceHash: "fixture",
     sourceHeadings: ["Daily"],
     blockMarkdown: "- DONE Send [[Team]] update",
     lineNumbers: [9],
@@ -24,6 +26,7 @@ const backlinks: BacklinkView[] = [
   {
     sourcePath: "projects/alpha.md",
     sourceTitle: "alpha",
+    sourceHash: "fixture",
     sourceHeadings: ["Forecast"],
     blockMarkdown: "- Discuss [[Team]] forecast",
     lineNumbers: [2],
@@ -63,6 +66,7 @@ test("filters backlinks to child blocks with open tasks", () => {
     {
       sourcePath: "projects/alpha.md",
       sourceTitle: "alpha",
+      sourceHash: "fixture",
       sourceHeadings: [],
       blockMarkdown: "- Parent [[Team]]\n  - WAITING Follow up",
       lineNumbers: [3, 4],
@@ -71,6 +75,7 @@ test("filters backlinks to child blocks with open tasks", () => {
     {
       sourcePath: "projects/beta.md",
       sourceTitle: "beta",
+      sourceHash: "fixture",
       sourceHeadings: [],
       blockMarkdown: "- Parent [[Team]]\n  - DONE Finished",
       lineNumbers: [6, 7],

@@ -12,6 +12,7 @@ use crate::dto::{
     UpdateTaskPriorityResultDto, UpdateTaskStatusResultDto,
 };
 use crate::index::page_index::Page;
+use crate::page_io::content_hash;
 use crate::parser::blocks::{
     checkbox_marker, list_marker_end, parse_blocks_with_task_states, parse_priority_cookie,
     task_status_prefix, BlockAttribute, ParsedBlock,
@@ -141,7 +142,14 @@ pub fn list_tasks_in_workspace(workspace: &WorkspaceState) -> Result<Vec<TaskIte
         let blocks = parse_blocks_with_task_states(&content, &workspace.config.task_states);
         let heading_contexts = heading_contexts_by_line(&content);
 
-        collect_task_items(&blocks, &page, workspace, &heading_contexts, &mut tasks);
+        collect_task_items(
+            &blocks,
+            &page,
+            workspace,
+            &heading_contexts,
+            &content_hash(&content),
+            &mut tasks,
+        );
     }
 
     Ok(tasks)
@@ -154,6 +162,7 @@ pub(crate) fn update_task_status_in_workspace(
     expected_status: &str,
     new_status: &str,
     changed_at: &str,
+    expected_source_hash: Option<&str>,
 ) -> Result<UpdateTaskStatusResultDto, String> {
     validate_status_changed_at(changed_at)?;
     let status_changed_at_source = format!("status-changed-at:: {changed_at}");
@@ -165,6 +174,7 @@ pub(crate) fn update_task_status_in_workspace(
         new_status,
         StatusChangedAtExpectation::Ignore,
         Some(&status_changed_at_source),
+        expected_source_hash,
     )
 }
 
@@ -176,6 +186,7 @@ pub(crate) fn restore_task_status_in_workspace(
     new_status: &str,
     expected_status_changed_at_source: Option<&str>,
     status_changed_at_source: Option<&str>,
+    expected_source_hash: Option<&str>,
 ) -> Result<UpdateTaskStatusResultDto, String> {
     if let Some(source) = status_changed_at_source {
         validate_status_changed_at_source(source)?;
@@ -188,6 +199,7 @@ pub(crate) fn restore_task_status_in_workspace(
         new_status,
         StatusChangedAtExpectation::Exact(expected_status_changed_at_source),
         status_changed_at_source,
+        expected_source_hash,
     )
 }
 
@@ -199,6 +211,7 @@ fn set_task_status_in_workspace(
     new_status: &str,
     expected_status_changed_at_source: StatusChangedAtExpectation<'_>,
     status_changed_at_source: Option<&str>,
+    expected_source_hash: Option<&str>,
 ) -> Result<UpdateTaskStatusResultDto, String> {
     if line == 0 {
         return Err("Task line must be greater than 0".to_string());
@@ -226,6 +239,7 @@ fn set_task_status_in_workspace(
         .ok_or_else(|| format!("Invalid page path '{resolved_path}'"))?;
     let content = fs::read_to_string(&absolute_path)
         .map_err(|error| format!("Failed to read page '{}': {error}", resolved_path))?;
+    verify_source(&content, expected_source_hash)?;
     let line_range = line_content_range(&content, line)
         .ok_or_else(|| format!("Task line {line} does not exist"))?;
     let line_text = &content[line_range.clone()];
@@ -468,6 +482,7 @@ pub(crate) fn update_task_priority_in_workspace(
     path: &str,
     line: usize,
     priority: Option<String>,
+    expected_source_hash: Option<&str>,
 ) -> Result<UpdateTaskPriorityResultDto, String> {
     if line == 0 {
         return Err("Task line must be greater than 0".to_string());
@@ -490,6 +505,7 @@ pub(crate) fn update_task_priority_in_workspace(
         .ok_or_else(|| format!("Invalid page path '{resolved_path}'"))?;
     let content = fs::read_to_string(&absolute_path)
         .map_err(|error| format!("Failed to read page '{}': {error}", resolved_path))?;
+    verify_source(&content, expected_source_hash)?;
     let line_range = line_content_range(&content, line)
         .ok_or_else(|| format!("Task line {line} does not exist"))?;
     let line_text = &content[line_range.clone()];
@@ -540,6 +556,7 @@ pub(crate) fn toggle_checkbox_in_workspace(
     workspace: &mut WorkspaceState,
     path: &str,
     line: usize,
+    expected_source_hash: Option<&str>,
 ) -> Result<ToggleCheckboxResultDto, String> {
     if line == 0 {
         return Err("Checkbox line must be greater than 0".to_string());
@@ -553,6 +570,7 @@ pub(crate) fn toggle_checkbox_in_workspace(
         .ok_or_else(|| format!("Invalid page path '{resolved_path}'"))?;
     let content = fs::read_to_string(&absolute_path)
         .map_err(|error| format!("Failed to read page '{}': {error}", resolved_path))?;
+    verify_source(&content, expected_source_hash)?;
     let line_range = line_content_range(&content, line)
         .ok_or_else(|| format!("Checkbox line {line} does not exist"))?;
     let line_text = &content[line_range.clone()];
@@ -574,13 +592,22 @@ pub(crate) fn toggle_checkbox_in_workspace(
 
     crate::atomic_write::replace_text(&absolute_path, &content, &updated_content)
         .map_err(|error| format!("Failed to write page '{}': {error}", resolved_path))?;
+    let source_hash = content_hash(&updated_content);
     workspace.index_page_content(resolved_path.clone(), updated_content);
 
     Ok(ToggleCheckboxResultDto {
+        source_hash,
         path: resolved_path,
         line,
         checked,
     })
+}
+
+fn verify_source(content: &str, expected: Option<&str>) -> Result<(), String> {
+    if expected.is_some_and(|hash| content_hash(content) != hash) {
+        return Err("The source changed. Refresh the view and select the item again.".into());
+    }
+    Ok(())
 }
 
 fn save_task_change(
@@ -594,7 +621,14 @@ fn save_task_change(
     let blocks = parse_blocks_with_task_states(&updated, &workspace.config.task_states);
     let heading_contexts = heading_contexts_by_line(&updated);
     let mut tasks = Vec::new();
-    collect_task_items(&blocks, page, workspace, &heading_contexts, &mut tasks);
+    collect_task_items(
+        &blocks,
+        page,
+        workspace,
+        &heading_contexts,
+        &content_hash(&updated),
+        &mut tasks,
+    );
     let task = tasks
         .into_iter()
         .find(|task| task.line == line)
@@ -610,12 +644,14 @@ fn collect_task_items(
     page: &Page,
     workspace: &WorkspaceState,
     heading_contexts: &[Vec<String>],
+    source_hash: &str,
     tasks: &mut Vec<TaskItemDto>,
 ) {
     TaskCollector {
         page,
         workspace,
         heading_contexts,
+        source_hash,
         tasks,
     }
     .collect(blocks, &[], &[], &[]);
@@ -625,6 +661,7 @@ struct TaskCollector<'a> {
     page: &'a Page,
     workspace: &'a WorkspaceState,
     heading_contexts: &'a [Vec<String>],
+    source_hash: &'a str,
     tasks: &'a mut Vec<TaskItemDto>,
 }
 
@@ -643,6 +680,7 @@ impl TaskCollector<'_> {
             if let Some(status) = &block.task_status {
                 let direct_attribute_count = block.attributes.len();
                 self.tasks.push(TaskItemDto {
+                    source_hash: self.source_hash.to_string(),
                     path: self.page.path.clone(),
                     title: self.page.title.clone(),
                     line: block.line_start,

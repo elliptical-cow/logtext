@@ -88,8 +88,8 @@
     });
   }
 
-  async function toggleCheckboxForPath(path: string | null, line: number, previousChecked: boolean) {
-    const result = await mutationOperations.toggleCheckbox(path, line, previousChecked);
+  async function toggleCheckboxForPath(path: string | null, line: number, previousChecked: boolean, sourceHash: string) {
+    const result = await mutationOperations.toggleCheckbox(path, line, previousChecked, sourceHash);
     mutationError = result.error;
     return result.status === "changed";
   }
@@ -99,12 +99,14 @@
     line: number,
     currentStatus: string,
     nextStatus: string,
+    sourceHash: string,
   ) {
     const result = await mutationOperations.setTaskStatus(
       path,
       line,
       currentStatus,
       nextStatus,
+      sourceHash,
     );
     mutationError = result.error;
     return result.status === "changed";
@@ -115,12 +117,14 @@
     line: number,
     currentPriority: string | null,
     nextPriority: string | null,
+    sourceHash: string,
   ) {
     const result = await mutationOperations.setTaskPriority(
       path,
       line,
       currentPriority,
       nextPriority,
+      sourceHash,
     );
     mutationError = result.error;
     return result.status === "changed";
@@ -223,6 +227,7 @@
       onError={(error) => (mutationError = error)}
     />
   {:else}
+    {@const pageView = $rightPaneStore.pageView}
     <div class="right-pane-scroll">
       <article class="preview-content">
         <MarkdownView
@@ -237,7 +242,7 @@
           onWikiLink={(target) => openWikiTarget(target, "right")}
           onMissingWikiLink={requestMissingPage}
           onCheckboxToggle={(line, checked) =>
-            void toggleCheckboxForPath($rightPaneStore.path, line, checked)}
+            void toggleCheckboxForPath(pageView.page.path, line, checked, pageView.sourceHash)}
           onOpenWikiLink={openWikiTarget}
           enableWikiLinkEditorShortcut
           onOpenSourceLineInEditor={(line) =>
@@ -247,9 +252,9 @@
           enableTextCopyContextMenu
           enableMermaid
           onTaskStatusChange={(line, currentStatus, nextStatus) =>
-            void changeTaskStatusForPath($rightPaneStore.path, line, currentStatus, nextStatus)}
+            void changeTaskStatusForPath(pageView.page.path, line, currentStatus, nextStatus, pageView.sourceHash)}
           onTaskPriorityChange={(line, currentPriority, nextPriority) =>
-            void changeTaskPriorityForPath($rightPaneStore.path, line, currentPriority, nextPriority)}
+            void changeTaskPriorityForPath(pageView.page.path, line, currentPriority, nextPriority, pageView.sourceHash)}
         />
       </article>
 
@@ -272,11 +277,11 @@
           enableTaskContextMenu
           enableTextCopyContextMenu
           enableMermaid
-          onCheckboxToggle={(path, line, checked) => void toggleCheckboxForPath(path, line, checked)}
-          onTaskStatusChange={(path, line, currentStatus, nextStatus) =>
-            void changeTaskStatusForPath(path, line, currentStatus, nextStatus)}
-          onTaskPriorityChange={(path, line, currentPriority, nextPriority) =>
-            void changeTaskPriorityForPath(path, line, currentPriority, nextPriority)}
+          onCheckboxToggle={(path, line, checked, sourceHash) => void toggleCheckboxForPath(path, line, checked, sourceHash)}
+          onTaskStatusChange={(path, line, currentStatus, nextStatus, sourceHash) =>
+            void changeTaskStatusForPath(path, line, currentStatus, nextStatus, sourceHash)}
+          onTaskPriorityChange={(path, line, currentPriority, nextPriority, sourceHash) =>
+            void changeTaskPriorityForPath(path, line, currentPriority, nextPriority, sourceHash)}
         />
       {/if}
     </div>

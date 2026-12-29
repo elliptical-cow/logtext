@@ -20,6 +20,7 @@ function task(path: string): TaskItem {
     line: 1,
     status: "TODO",
     priority: null,
+    sourceHash: "fixture",
     sourceHeadings: [],
     parentBlocks: [],
     linkedPages: [],

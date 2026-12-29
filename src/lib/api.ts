@@ -342,6 +342,7 @@ export function updateTaskStatus(
   expectedStatus: TaskStatus,
   newStatus: TaskStatus,
   changedAt: string,
+  expectedSourceHash?: string,
 ): Promise<UpdateTaskStatusResult> {
   return invokeTauri<UpdateTaskStatusResult>("update_task_status", {
     path,
@@ -349,6 +350,7 @@ export function updateTaskStatus(
     expectedStatus,
     newStatus,
     changedAt,
+    expectedSourceHash,
   });
 }
 
@@ -359,6 +361,7 @@ export function restoreTaskStatus(
   newStatus: TaskStatus,
   expectedStatusChangedAtSource: string | null,
   statusChangedAtSource: string | null,
+  expectedSourceHash?: string,
 ): Promise<UpdateTaskStatusResult> {
   return invokeTauri<UpdateTaskStatusResult>("restore_task_status", {
     path,
@@ -367,6 +370,7 @@ export function restoreTaskStatus(
     newStatus,
     expectedStatusChangedAtSource,
     statusChangedAtSource,
+    expectedSourceHash,
   });
 }
 
@@ -374,14 +378,20 @@ export function updateTaskPriority(
   path: string,
   line: number,
   priority: string | null,
+  expectedSourceHash?: string,
 ): Promise<UpdateTaskPriorityResult> {
   return invokeTauri<UpdateTaskPriorityResult>("update_task_priority", {
     path,
     line,
     priority,
+    expectedSourceHash,
   });
 }
 
-export function toggleCheckbox(path: string, line: number): Promise<ToggleCheckboxResult> {
-  return invokeTauri<ToggleCheckboxResult>("toggle_checkbox", { path, line });
+export function toggleCheckbox(
+  path: string,
+  line: number,
+  expectedSourceHash?: string,
+): Promise<ToggleCheckboxResult> {
+  return invokeTauri<ToggleCheckboxResult>("toggle_checkbox", { path, line, expectedSourceHash });
 }

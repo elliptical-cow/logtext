@@ -67,6 +67,7 @@ function baseHarness(editor: EditorState) {
       return true;
     },
     getPageView: async (path) => ({
+      sourceHash: "fixture",
       page: { path, title: path, key: path.toLowerCase(), exists: true, modifiedAt: 0 },
       content: disk.get(path) ?? "",
       backlinks: [],
@@ -77,7 +78,7 @@ function baseHarness(editor: EditorState) {
       const checked = !/\[x\]/i.test(content);
       disk.set(path, content.replace(/\[[ xX]\]/, checked ? "[x]" : "[ ]"));
       calls.push(`disk-checkbox:${checked}`);
-      return { path, line, checked };
+      return { path, line, checked, sourceHash: "fixture" };
     },
     restoreTaskStatus: async (
       path,
@@ -438,6 +439,7 @@ function task(path: string, line: number, status: string, priority: string | nul
     line,
     status,
     priority,
+    sourceHash: "fixture",
     sourceHeadings: [],
     parentBlocks: [],
     linkedPages: [],

@@ -39,6 +39,7 @@
     path: string,
     line: number,
     checked: boolean,
+    sourceHash: string,
   ) => Promise<boolean> = async () => false;
   export let onOpenSourceLineInEditor: (path: string, line: number) => void = () => {};
   export let onOpenBacklinkInEditor: (backlink: BacklinkView) => void = () => {};
@@ -48,12 +49,14 @@
     line: number,
     currentStatus: string,
     nextStatus: string,
+    sourceHash: string,
   ) => Promise<boolean> = async () => false;
   export let onTaskPriorityChange: (
     path: string,
     line: number,
     currentPriority: string | null,
     nextPriority: string | null,
+    sourceHash: string,
   ) => Promise<boolean> = async () => false;
   export let onOpenTasksOnlyChange: (openTasksOnly: boolean) => void = () => {};
   export let onError: (message: string | null) => void = () => {};
@@ -291,8 +294,8 @@
     }
   }
 
-  async function toggleCheckbox(path: string, line: number, checked: boolean) {
-    if (await onCheckboxToggle(path, line, checked)) {
+  async function toggleCheckbox(path: string, line: number, checked: boolean, sourceHash: string) {
+    if (await onCheckboxToggle(path, line, checked, sourceHash)) {
       await refreshPath(path);
     }
   }
@@ -302,8 +305,9 @@
     line: number,
     currentStatus: string,
     nextStatus: string,
+    sourceHash: string,
   ) {
-    if (await onTaskStatusChange(path, line, currentStatus, nextStatus)) {
+    if (await onTaskStatusChange(path, line, currentStatus, nextStatus, sourceHash)) {
       await refreshPath(path);
     }
   }
@@ -313,8 +317,9 @@
     line: number,
     currentPriority: string | null,
     nextPriority: string | null,
+    sourceHash: string,
   ) {
-    if (await onTaskPriorityChange(path, line, currentPriority, nextPriority)) {
+    if (await onTaskPriorityChange(path, line, currentPriority, nextPriority, sourceHash)) {
       await refreshPath(path);
     }
   }
@@ -340,7 +345,7 @@
           onWikiLink={(target) => onWikiLink(target, "right")}
           {onMissingWikiLink}
           onCheckboxToggle={(line, checked) =>
-            void toggleCheckbox(pageView.page.path, line, checked)}
+            void toggleCheckbox(pageView.page.path, line, checked, pageView.sourceHash)}
           onOpenWikiLink={onWikiLink}
           enableWikiLinkEditorShortcut
           onOpenSourceLineInEditor={(line) =>
@@ -350,9 +355,9 @@
           enableTextCopyContextMenu
           enableMermaid
           onTaskStatusChange={(line, currentStatus, nextStatus) =>
-            void changeTaskStatus(pageView.page.path, line, currentStatus, nextStatus)}
+            void changeTaskStatus(pageView.page.path, line, currentStatus, nextStatus, pageView.sourceHash)}
           onTaskPriorityChange={(line, currentPriority, nextPriority) =>
-            void changeTaskPriority(pageView.page.path, line, currentPriority, nextPriority)}
+            void changeTaskPriority(pageView.page.path, line, currentPriority, nextPriority, pageView.sourceHash)}
         />
       </article>
 
@@ -375,11 +380,11 @@
           enableTaskContextMenu
           enableTextCopyContextMenu
           enableMermaid
-          onCheckboxToggle={(path, line, checked) => void toggleCheckbox(path, line, checked)}
-          onTaskStatusChange={(path, line, currentStatus, nextStatus) =>
-            void changeTaskStatus(path, line, currentStatus, nextStatus)}
-          onTaskPriorityChange={(path, line, currentPriority, nextPriority) =>
-            void changeTaskPriority(path, line, currentPriority, nextPriority)}
+          onCheckboxToggle={(path, line, checked, sourceHash) => void toggleCheckbox(path, line, checked, sourceHash)}
+          onTaskStatusChange={(path, line, currentStatus, nextStatus, sourceHash) =>
+            void changeTaskStatus(path, line, currentStatus, nextStatus, sourceHash)}
+          onTaskPriorityChange={(path, line, currentPriority, nextPriority, sourceHash) =>
+            void changeTaskPriority(path, line, currentPriority, nextPriority, sourceHash)}
         />
       {/if}
     </section>

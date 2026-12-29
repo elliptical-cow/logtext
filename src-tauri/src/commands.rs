@@ -202,6 +202,7 @@ pub fn update_task_status(
     expected_status: String,
     new_status: String,
     changed_at: String,
+    expected_source_hash: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<UpdateTaskStatusResultDto, String> {
     state.with_workspace_mut(|workspace| {
@@ -212,6 +213,7 @@ pub fn update_task_status(
             &expected_status,
             &new_status,
             &changed_at,
+            expected_source_hash.as_deref(),
         )
     })?
 }
@@ -224,6 +226,7 @@ pub fn restore_task_status(
     new_status: String,
     expected_status_changed_at_source: Option<String>,
     status_changed_at_source: Option<String>,
+    expected_source_hash: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<UpdateTaskStatusResultDto, String> {
     state.with_workspace_mut(|workspace| {
@@ -235,6 +238,7 @@ pub fn restore_task_status(
             &new_status,
             expected_status_changed_at_source.as_deref(),
             status_changed_at_source.as_deref(),
+            expected_source_hash.as_deref(),
         )
     })?
 }
@@ -244,10 +248,17 @@ pub fn update_task_priority(
     path: String,
     line: usize,
     priority: Option<String>,
+    expected_source_hash: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<UpdateTaskPriorityResultDto, String> {
     state.with_workspace_mut(|workspace| {
-        update_task_priority_in_workspace(workspace, &path, line, priority)
+        update_task_priority_in_workspace(
+            workspace,
+            &path,
+            line,
+            priority,
+            expected_source_hash.as_deref(),
+        )
     })?
 }
 
@@ -255,9 +266,12 @@ pub fn update_task_priority(
 pub fn toggle_checkbox(
     path: String,
     line: usize,
+    expected_source_hash: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<ToggleCheckboxResultDto, String> {
-    state.with_workspace_mut(|workspace| toggle_checkbox_in_workspace(workspace, &path, line))?
+    state.with_workspace_mut(|workspace| {
+        toggle_checkbox_in_workspace(workspace, &path, line, expected_source_hash.as_deref())
+    })?
 }
 
 #[tauri::command]
@@ -1271,6 +1285,7 @@ mod tests {
                 &fixture.current_status,
                 &fixture.next_status,
                 &fixture.changed_at,
+                None,
             )
             .unwrap_or_else(|error| panic!("{}: {error}", fixture.name));
 
@@ -1305,6 +1320,7 @@ mod tests {
             "TODO",
             "DONE",
             STATUS_CHANGED_AT,
+            None,
         )
         .unwrap();
 
@@ -1338,6 +1354,7 @@ mod tests {
             "TODO",
             "DONE",
             STATUS_CHANGED_AT,
+            None,
         )
         .unwrap();
 
@@ -1365,6 +1382,7 @@ mod tests {
             "TODO",
             "DONE",
             STATUS_CHANGED_AT,
+            None,
         )
         .unwrap();
         assert_eq!(first.previous_status_changed_at_source, None);
@@ -1376,6 +1394,7 @@ mod tests {
             "TODO",
             Some(&first.status_changed_at_source),
             first.previous_status_changed_at_source.as_deref(),
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -1399,6 +1418,7 @@ mod tests {
             "TODO",
             "DONE",
             STATUS_CHANGED_AT,
+            None,
         )
         .unwrap();
         restore_task_status_in_workspace(
@@ -1409,6 +1429,7 @@ mod tests {
             "TODO",
             Some(&second.status_changed_at_source),
             second.previous_status_changed_at_source.as_deref(),
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -1439,6 +1460,7 @@ mod tests {
             "DONE",
             "TODO",
             Some("status-changed-at:: 2026-09-16T12:32:18Z"),
+            None,
             None,
         );
 
@@ -1474,6 +1496,7 @@ mod tests {
             "TODO",
             "DONE",
             STATUS_CHANGED_AT,
+            None,
         )
         .unwrap();
 
@@ -1501,6 +1524,7 @@ mod tests {
             "TODO",
             "DONE",
             "2026-09-16 12:32:18",
+            None,
         );
 
         assert!(result.is_err());
@@ -1534,6 +1558,7 @@ mod tests {
             "TODO",
             "DONE",
             STATUS_CHANGED_AT,
+            None,
         )
         .unwrap();
 
@@ -1561,6 +1586,7 @@ mod tests {
             "TODO",
             "DONE",
             STATUS_CHANGED_AT,
+            None,
         );
 
         assert!(result.is_err());
@@ -1588,6 +1614,7 @@ mod tests {
             "TODO",
             "BLOCKED",
             STATUS_CHANGED_AT,
+            None,
         );
 
         assert!(result.is_err());
@@ -1615,6 +1642,7 @@ mod tests {
             "TODO",
             "WAITING",
             STATUS_CHANGED_AT,
+            None,
         )
         .unwrap();
 
@@ -1643,6 +1671,7 @@ mod tests {
             "TODO",
             "INPROGRESS",
             STATUS_CHANGED_AT,
+            None,
         )
         .unwrap();
 
@@ -1671,6 +1700,7 @@ mod tests {
             "TODO",
             "DONE",
             STATUS_CHANGED_AT,
+            None,
         )
         .unwrap();
 
@@ -1681,6 +1711,43 @@ mod tests {
             "- DONE[#A] Prepare kickoff\n  - status-changed-at:: 2026-09-16T12:32:18Z\n"
         );
 
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn stale_view_cannot_mutate_another_item_with_the_same_state() {
+        let root = temp_workspace();
+        let path = root.join("Inbox.md");
+        let original = "- [ ] TODO First\n- [ ] TODO Second";
+        fs::write(&path, original).unwrap();
+        let mut workspace = test_workspace_state(
+            root.clone(),
+            PageIndex::from_paths(vec!["Inbox.md".to_string()]),
+        );
+        let tasks = list_tasks_in_workspace(&workspace).unwrap();
+        let expected = Some(tasks[1].source_hash.as_str());
+        let changed = format!("- [ ] TODO New\n{original}");
+        fs::write(&path, &changed).unwrap();
+        assert!(toggle_checkbox_in_workspace(&mut workspace, "Inbox.md", 2, expected).is_err());
+        assert!(update_task_status_in_workspace(
+            &mut workspace,
+            "Inbox.md",
+            2,
+            "TODO",
+            "DONE",
+            STATUS_CHANGED_AT,
+            expected
+        )
+        .is_err());
+        assert!(update_task_priority_in_workspace(
+            &mut workspace,
+            "Inbox.md",
+            2,
+            Some("A".into()),
+            expected
+        )
+        .is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), changed);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1702,7 +1769,8 @@ mod tests {
                 2,
                 "TODO",
                 "DONE",
-                STATUS_CHANGED_AT
+                STATUS_CHANGED_AT,
+                None
             )
             .is_err());
             assert_eq!(fs::read_to_string(&path).unwrap(), source);
@@ -1710,11 +1778,12 @@ mod tests {
                 &mut workspace,
                 "Inbox.md",
                 2,
-                Some("A".into())
+                Some("A".into()),
+                None
             )
             .is_err());
             assert_eq!(fs::read_to_string(&path).unwrap(), source);
-            assert!(toggle_checkbox_in_workspace(&mut workspace, "Inbox.md", 2).is_err());
+            assert!(toggle_checkbox_in_workspace(&mut workspace, "Inbox.md", 2, None).is_err());
             assert_eq!(fs::read_to_string(&path).unwrap(), source);
             assert_eq!(workspace.contents.get("Inbox.md"), Some(source.as_str()));
         }
@@ -1734,17 +1803,32 @@ mod tests {
             PageIndex::from_paths(vec!["Inbox.md".to_string()]),
         );
 
-        let added =
-            update_task_priority_in_workspace(&mut workspace, "Inbox.md", 1, Some("C".to_string()))
-                .unwrap();
-        let replaced =
-            update_task_priority_in_workspace(&mut workspace, "Inbox.md", 2, Some("B".to_string()))
-                .unwrap();
-        let replaced_spaced =
-            update_task_priority_in_workspace(&mut workspace, "Inbox.md", 3, Some("C".to_string()))
-                .unwrap();
+        let added = update_task_priority_in_workspace(
+            &mut workspace,
+            "Inbox.md",
+            1,
+            Some("C".to_string()),
+            None,
+        )
+        .unwrap();
+        let replaced = update_task_priority_in_workspace(
+            &mut workspace,
+            "Inbox.md",
+            2,
+            Some("B".to_string()),
+            None,
+        )
+        .unwrap();
+        let replaced_spaced = update_task_priority_in_workspace(
+            &mut workspace,
+            "Inbox.md",
+            3,
+            Some("C".to_string()),
+            None,
+        )
+        .unwrap();
         let removed =
-            update_task_priority_in_workspace(&mut workspace, "Inbox.md", 4, None).unwrap();
+            update_task_priority_in_workspace(&mut workspace, "Inbox.md", 4, None, None).unwrap();
 
         assert_eq!(added.task.priority.as_deref(), Some("C"));
         assert_eq!(replaced.task.priority.as_deref(), Some("B"));
@@ -1767,8 +1851,8 @@ mod tests {
             PageIndex::from_paths(vec!["Inbox.md".to_string()]),
         );
 
-        let first = toggle_checkbox_in_workspace(&mut workspace, "Inbox.md", 1).unwrap();
-        let second = toggle_checkbox_in_workspace(&mut workspace, "Inbox.md", 2).unwrap();
+        let first = toggle_checkbox_in_workspace(&mut workspace, "Inbox.md", 1, None).unwrap();
+        let second = toggle_checkbox_in_workspace(&mut workspace, "Inbox.md", 2, None).unwrap();
 
         assert!(first.checked);
         assert!(!second.checked);
@@ -1789,7 +1873,7 @@ mod tests {
             PageIndex::from_paths(vec!["Inbox.md".to_string()]),
         );
 
-        let result = toggle_checkbox_in_workspace(&mut workspace, "Inbox.md", 1);
+        let result = toggle_checkbox_in_workspace(&mut workspace, "Inbox.md", 1, None);
 
         assert!(result.is_err());
         assert_eq!(

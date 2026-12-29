@@ -167,6 +167,7 @@ pub struct PageContentDto {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PageViewDto {
+    pub source_hash: String,
     pub page: PageSummaryDto,
     pub content: String,
     pub backlinks: Vec<BacklinkViewDto>,
@@ -176,6 +177,7 @@ pub struct PageViewDto {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BacklinkViewDto {
+    pub source_hash: String,
     pub source_path: String,
     pub source_title: String,
     pub source_headings: Vec<String>,
@@ -196,6 +198,7 @@ pub struct SearchResultDto {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskItemDto {
+    pub source_hash: String,
     pub path: String,
     pub title: String,
     pub line: usize,
@@ -244,6 +247,7 @@ pub struct UpdateTaskPriorityResultDto {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToggleCheckboxResultDto {
+    pub source_hash: String,
     pub path: String,
     pub line: usize,
     pub checked: bool,
@@ -305,6 +309,7 @@ pub(crate) fn page_summary(page: Page) -> PageSummaryDto {
 
 pub(crate) fn backlink_view(backlink: Backlink) -> BacklinkViewDto {
     BacklinkViewDto {
+        source_hash: backlink.source_hash,
         source_path: backlink.source_path,
         source_title: backlink.source_title,
         source_headings: backlink.source_headings,

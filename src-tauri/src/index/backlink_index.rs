@@ -18,6 +18,7 @@ pub struct ParsedPage {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Backlink {
+    pub source_hash: String,
     pub target_key: String,
     pub target: String,
     pub source_path: String,
@@ -43,7 +44,9 @@ impl BacklinkIndex {
         let blocks = parse_blocks(markdown);
         let heading_contexts = heading_contexts_by_line(markdown);
         let source_lines: Vec<&str> = markdown.lines().collect();
+        let source_hash = crate::page_io::content_hash(markdown);
         let page_context = BacklinkPageContext {
+            source_hash: &source_hash,
             source_path: &source_path,
             source_title: &source_title,
             heading_contexts: &heading_contexts,
@@ -125,6 +128,7 @@ impl BacklinkIndex {
 }
 
 struct BacklinkPageContext<'a> {
+    source_hash: &'a str,
     source_path: &'a str,
     source_title: &'a str,
     heading_contexts: &'a [Vec<String>],
@@ -187,6 +191,7 @@ fn add_backlink(
 
     let context = backlink_context_markdown(page.source_lines, ancestors, context_block);
     backlinks.push(Backlink {
+        source_hash: page.source_hash.to_string(),
         target_key,
         target: link.target.clone(),
         source_path: page.source_path.to_string(),

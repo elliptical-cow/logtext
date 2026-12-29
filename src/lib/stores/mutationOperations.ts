@@ -14,11 +14,6 @@ import {
   statusChangedAtTimestamp,
   type TaskStatusContentChange,
 } from "../taskStatusChanges.js";
-import type {
-  ToggleCheckboxResult,
-  UpdateTaskPriorityResult,
-  UpdateTaskStatusResult,
-} from "../types.js";
 import {
   appUndoStore,
   type AppUndoMutationOperation,
@@ -31,6 +26,7 @@ import { workspaceStore } from "./workspace.js";
 type MutationEditorState = {
   path: string | null;
   dirty: boolean;
+  contentHash?: string | null;
   saving: boolean;
   conflict: boolean;
   error: string | null;
@@ -61,19 +57,9 @@ export type MutationOperationDependencies = {
     taskStates: string[],
   ) => boolean;
   saveEditor: () => Promise<boolean>;
-  toggleCheckbox: (path: string, line: number) => Promise<ToggleCheckboxResult>;
-  updateTaskStatus: (
-    path: string,
-    line: number,
-    currentStatus: string,
-    nextStatus: string,
-    changedAt: string,
-  ) => Promise<UpdateTaskStatusResult>;
-  updateTaskPriority: (
-    path: string,
-    line: number,
-    priority: string | null,
-  ) => Promise<UpdateTaskPriorityResult>;
+  toggleCheckbox: typeof toggleCheckbox;
+  updateTaskStatus: typeof updateTaskStatus;
+  updateTaskPriority: typeof updateTaskPriority;
   pushUndo: (operation: AppUndoMutationOperation) => void;
   isolateEditorHistory: () => void;
   refreshTasks: () => Promise<void>;
@@ -132,12 +118,13 @@ export function createMutationOperations(
       path: string | null,
       line: number,
       previousChecked: boolean,
+      sourceHash?: string,
     ): Promise<MutationOutcome> {
       if (!path) {
         return unchanged;
       }
 
-      const guard = editorGuard(dependencies.getEditorState(), path, "changing this checkbox");
+      const guard = editorGuard(dependencies.getEditorState(), path, sourceHash, "changing this checkbox");
       if (guard) {
         return guard;
       }
@@ -168,7 +155,7 @@ export function createMutationOperations(
             afterChecked: !previousChecked,
           });
         } else {
-          const result = await dependencies.toggleCheckbox(path, line);
+          const result = await dependencies.toggleCheckbox(path, line, sourceHash);
           dependencies.pushUndo({
             kind: "checkbox",
             path: result.path,
@@ -181,6 +168,7 @@ export function createMutationOperations(
         await refreshDerivedViews(dependencies);
         return changed;
       } catch (error) {
+        await refreshDerivedViews(dependencies);
         return failed(`Could not change checkbox: ${toErrorMessage(error)}`);
       } finally {
         activePaths.delete(mutationKey);
@@ -193,12 +181,13 @@ export function createMutationOperations(
       line: number,
       currentStatus: string,
       nextStatus: string,
+      sourceHash?: string,
     ): Promise<MutationOutcome> {
       if (!path || !nextStatus || currentStatus === nextStatus) {
         return unchanged;
       }
 
-      const guard = editorGuard(dependencies.getEditorState(), path, "changing this task status");
+      const guard = editorGuard(dependencies.getEditorState(), path, sourceHash, "changing this task status");
       if (guard) {
         return guard;
       }
@@ -244,6 +233,7 @@ export function createMutationOperations(
             currentStatus,
             nextStatus,
             changedAt,
+            sourceHash,
           );
           operationPath = result.task.path;
           operationLine = result.task.line;
@@ -264,6 +254,7 @@ export function createMutationOperations(
         await refreshDerivedViews(dependencies);
         return changed;
       } catch (error) {
+        await refreshDerivedViews(dependencies);
         return failed(`Could not change task status: ${toErrorMessage(error)}`);
       } finally {
         activePaths.delete(mutationKey);
@@ -276,12 +267,13 @@ export function createMutationOperations(
       line: number,
       currentPriority: string | null,
       nextPriority: string | null,
+      sourceHash?: string,
     ): Promise<MutationOutcome> {
       if (!path || currentPriority === nextPriority) {
         return unchanged;
       }
 
-      const guard = editorGuard(dependencies.getEditorState(), path, "changing this task priority");
+      const guard = editorGuard(dependencies.getEditorState(), path, sourceHash, "changing this task priority");
       if (guard) {
         return guard;
       }
@@ -309,7 +301,7 @@ export function createMutationOperations(
             );
           }
         } else {
-          const result = await dependencies.updateTaskPriority(path, line, nextPriority);
+          const result = await dependencies.updateTaskPriority(path, line, nextPriority, sourceHash);
           operationPath = result.task.path;
           operationLine = result.task.line;
         }
@@ -324,6 +316,7 @@ export function createMutationOperations(
         await refreshDerivedViews(dependencies);
         return changed;
       } catch (error) {
+        await refreshDerivedViews(dependencies);
         return failed(`Could not change task priority: ${toErrorMessage(error)}`);
       } finally {
         activePaths.delete(mutationKey);
@@ -347,12 +340,16 @@ function beginFileMutation(activePaths: Set<string>, path: string) {
 function editorGuard(
   editor: MutationEditorState,
   path: string,
+  sourceHash: string | undefined,
   action: string,
 ): MutationOutcome | null {
-  if (
-    editor.path !== path ||
-    (!editor.saving && !editor.conflict)
-  ) {
+  if (editor.path !== path) {
+    return null;
+  }
+  if (sourceHash !== undefined && (editor.dirty || editor.contentHash !== sourceHash)) {
+    return failed("The source changed. Save the editor and select the item again.");
+  }
+  if (!editor.saving && !editor.conflict) {
     return null;
   }
 

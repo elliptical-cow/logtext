@@ -25,18 +25,20 @@
   export let enableTaskContextMenu = false;
   export let enableTextCopyContextMenu = false;
   export let enableMermaid = false;
-  export let onCheckboxToggle: (path: string, line: number, checked: boolean) => void = () => {};
+  export let onCheckboxToggle: (path: string, line: number, checked: boolean, sourceHash: string) => void = () => {};
   export let onTaskStatusChange: (
     path: string,
     line: number,
     currentStatus: string,
     nextStatus: string,
+    sourceHash: string,
   ) => void = () => {};
   export let onTaskPriorityChange: (
     path: string,
     line: number,
     currentPriority: string | null,
     nextPriority: string | null,
+    sourceHash: string,
   ) => void = () => {};
 
   let backlinkFilter = "";
@@ -171,7 +173,7 @@
                 onWikiLink={onWikiLink}
                 onMissingWikiLink={onMissingWikiLink}
                 onCheckboxToggle={(line, checked) =>
-                  onCheckboxToggle(backlink.sourcePath, line, checked)}
+                  onCheckboxToggle(backlink.sourcePath, line, checked, backlink.sourceHash)}
                 {onOpenWikiLink}
                 {enableWikiLinkEditorShortcut}
                 onOpenSourceLineInEditor={(line) => onOpenSourceLineInEditor(backlink, line)}
@@ -182,9 +184,9 @@
                 {enableTextCopyContextMenu}
                 {enableMermaid}
                 onTaskStatusChange={(line, currentStatus, nextStatus) =>
-                  onTaskStatusChange(backlink.sourcePath, line, currentStatus, nextStatus)}
+                  onTaskStatusChange(backlink.sourcePath, line, currentStatus, nextStatus, backlink.sourceHash)}
                 onTaskPriorityChange={(line, currentPriority, nextPriority) =>
-                  onTaskPriorityChange(backlink.sourcePath, line, currentPriority, nextPriority)}
+                  onTaskPriorityChange(backlink.sourcePath, line, currentPriority, nextPriority, backlink.sourceHash)}
               />
             </div>
           {/if}
