@@ -67,6 +67,56 @@ function edit(before: string, after: string) {
   return { from: 0, before, after, beforeHash: before, afterHash: after };
 }
 
+function pendingChange() {
+  let finish!: (changed: boolean) => void;
+  const result = new Promise<boolean>((resolve) => { finish = resolve; });
+  return { result, finish };
+}
+
+for (const direction of ["undo", "redo"] as const) {
+  test(`keeps newer changes and invalidates redo during ${direction}`, async () => {
+    const { dependencies } = baseHarness(editorState("Inbox.md", "Text"));
+    const store = createAppUndoStore(dependencies);
+    store.recordEditorChange("Inbox.md");
+    if (direction === "redo") await store.undoLast();
+    const change = pendingChange();
+    dependencies.requestEditorHistoryChange = () => change.result;
+    const pending = direction === "undo" ? store.undoLast() : store.redoLast();
+    store.recordEditorChange("Other.md");
+    store.push({ kind: "task-status", path: "Tasks.md", line: 1, edit: edit("TODO", "DONE") });
+    change.finish(true);
+    assert.equal(await pending, true);
+    assert.deepEqual(get(store).undoStack.map(({ path }) => path), ["Other.md", "Tasks.md"]);
+    assert.deepEqual(get(store).redoStack, []);
+    assert.equal(get(store).nextUndoLabel, "Change Task State");
+    assert.equal(get(store).nextRedoLabel, null);
+  });
+}
+
+for (const changed of [true, false]) {
+  test(`clear isolates the next operation from an old completion (${changed})`, async () => {
+    const { dependencies } = baseHarness(editorState("Inbox.md", "Text"));
+    const store = createAppUndoStore(dependencies);
+    const previous = pendingChange();
+    dependencies.requestEditorHistoryChange = () => previous.result;
+    store.recordEditorChange("Inbox.md");
+    const stale = store.undoLast();
+    store.clear();
+    const current = pendingChange();
+    dependencies.requestEditorHistoryChange = () => current.result;
+    store.recordEditorChange("Inbox.md");
+    const active = store.undoLast();
+    previous.finish(changed);
+    assert.equal(await stale, false);
+    assert.equal(get(store).running, true);
+    assert.equal(get(store).error, null);
+    assert.equal(get(store).nextUndoLabel, "Edit");
+    current.finish(true);
+    assert.equal(await active, true);
+    assert.equal(get(store).nextRedoLabel, "Edit");
+  });
+}
+
 test("undoes and redoes editor, right-pane checkbox, editor in strict order", async () => {
   const editor = editorState("Inbox.md", "- [x] Checkbox");
   const { calls, dependencies } = baseHarness(editor);

@@ -90,35 +90,68 @@ const defaultDependencies: AppUndoDependencies = {
 export function createAppUndoStore(dependencies: AppUndoDependencies = defaultDependencies) {
   const { subscribe, set, update } = writable<AppUndoState>(initialState);
 
+  let generation = 0;
+  let revision = 0;
+
+  function append(operation: AppUndoOperation) {
+    revision++;
+    update((state) =>
+      withLabels({
+        ...state,
+        undoStack: [...state.undoStack, operation].slice(-maxUndoActions),
+        redoStack: [],
+        error: null,
+      }),
+    );
+  }
+
+  async function applyLast(direction: "undo" | "redo") {
+    const state = get({ subscribe });
+    const source = direction === "undo" ? "undoStack" : "redoStack";
+    const destination = direction === "undo" ? "redoStack" : "undoStack";
+    const operation = state[source].at(-1);
+    if (!operation || state.running) {
+      return false;
+    }
+
+    const startedGeneration = generation;
+    const startedRevision = revision;
+    update((current) => ({ ...current, running: true, error: null }));
+    try {
+      await applyOperation(operation, direction, dependencies);
+      if (startedGeneration !== generation) return false;
+
+      update((current) => {
+        const transfer = startedRevision === revision && current[source].includes(operation);
+        return withLabels({
+          ...current,
+          [source]: current[source].filter((entry) => entry !== operation),
+          [destination]: transfer
+            ? [...current[destination], operation].slice(-maxUndoActions)
+            : current[destination],
+          running: false,
+        });
+      });
+      return true;
+    } catch (error) {
+      if (startedGeneration === generation) {
+        update((current) => ({ ...current, running: false, error: toErrorMessage(error) }));
+      }
+      return false;
+    }
+  }
+
   return {
     subscribe,
     clear() {
+      generation++;
       set(initialState);
     },
     push(operation: AppUndoMutationOperation) {
-      update((state) =>
-        withLabels({
-          ...state,
-          undoStack: [...state.undoStack, operation].slice(-maxUndoActions),
-          redoStack: [],
-          error: null,
-        }),
-      );
+      append(operation);
     },
     recordEditorChange(path: string | null) {
-      if (!path) {
-        return;
-      }
-
-      const operation: EditorChangeOperation = { kind: "editor-change", path };
-      update((state) =>
-        withLabels({
-          ...state,
-          undoStack: [...state.undoStack, operation].slice(-maxUndoActions),
-          redoStack: [],
-          error: null,
-        }),
-      );
+      if (path) append({ kind: "editor-change", path });
     },
     discardEditorHistory(path: string | null, reloaded = false) {
       const keep = (operation: AppUndoOperation) =>
@@ -132,63 +165,9 @@ export function createAppUndoStore(dependencies: AppUndoDependencies = defaultDe
         }),
       );
     },
-    async undoLast() {
-      return applyLast("undo", { subscribe, update }, dependencies);
-    },
-    async redoLast() {
-      return applyLast("redo", { subscribe, update }, dependencies);
-    },
+    undoLast: () => applyLast("undo"),
+    redoLast: () => applyLast("redo"),
   };
-}
-
-async function applyLast(
-  direction: "undo" | "redo",
-  store: {
-    subscribe: (run: (value: AppUndoState) => void) => () => void;
-    update: (updater: (value: AppUndoState) => AppUndoState) => void;
-  },
-  dependencies: AppUndoDependencies,
-) {
-  const state = get({ subscribe: store.subscribe });
-  const sourceStack = direction === "undo" ? state.undoStack : state.redoStack;
-  const operation = sourceStack.at(-1) ?? null;
-  if (!operation || state.running) {
-    return false;
-  }
-
-  store.update((current) => withLabels({ ...current, running: true, error: null }));
-
-  try {
-    await applyOperation(operation, direction, dependencies);
-    store.update((current) => {
-      const undoStack =
-        direction === "undo"
-          ? current.undoStack.slice(0, -1)
-          : [...current.undoStack, operation].slice(-maxUndoActions);
-      const redoStack =
-        direction === "undo"
-          ? [...current.redoStack, operation].slice(-maxUndoActions)
-          : current.redoStack.slice(0, -1);
-
-      return withLabels({
-        ...current,
-        undoStack,
-        redoStack,
-        running: false,
-        error: null,
-      });
-    });
-    return true;
-  } catch (error) {
-    store.update((current) =>
-      withLabels({
-        ...current,
-        running: false,
-        error: toErrorMessage(error),
-      }),
-    );
-    return false;
-  }
 }
 
 function withLabels(state: AppUndoState): AppUndoState {
