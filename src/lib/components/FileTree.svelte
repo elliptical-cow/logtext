@@ -38,7 +38,7 @@
     inheritedFolderColor,
   } from "../folderColors";
   import type { PathMapping } from "../stores/navigationHistory";
-  import type { PageSortMode, SearchResult, TaskColorName } from "../types";
+  import type { MovePageResult, RenameFolderResult, PageSortMode, SearchResult, TaskColorName } from "../types";
 
   let workspacePath = "";
   let expandedFolders = new Set<string>();
@@ -420,24 +420,27 @@
     }
   }
 
-  function removeDeletedPaths(mapPath: PathMapping) {
-    editorSessionStore.mapPaths(mapPath);
+  async function updateOpenPages(mapPath: PathMapping, rewrittenPaths: string[] = []) {
+    appUndoStore.mapPaths((path) => {
+      const target = mapPath(path);
+      return target && !rewrittenPaths.includes(target) ? target : null;
+    });
     rightPaneStore.mapPaths(mapPath);
-    appUndoStore.mapPaths(mapPath);
+    await editorSessionStore.mapPaths(mapPath, rewrittenPaths);
+    await rightPaneStore.refresh();
+    void taskStore.refresh();
   }
 
   async function deletePage(path: string) {
     const deletedPath = await workspaceStore.deletePage(path);
     if (!deletedPath) return false;
-    removeDeletedPaths((candidate) => candidate === deletedPath ? null : candidate);
+    await updateOpenPages((candidate) => candidate === deletedPath ? null : candidate);
 
     persistNavigation(
       $workspaceStore.pageFavorites.filter((favoritePath) => favoritePath !== deletedPath),
       $workspaceStore.recentPages.filter((recentPath) => recentPath !== deletedPath),
     );
     persistManualPageOrder(removePathFromManualOrder($workspaceStore.manualPageOrder, deletedPath));
-    await rightPaneStore.refresh();
-    void taskStore.refresh();
     return true;
   }
 
@@ -957,123 +960,56 @@
     void taskStore.refresh();
   }
 
-  async function movePageToFolder(path: string, targetFolder: string) {
-    const currentFolder = path.split("/").slice(0, -1).join("/");
+  async function changePath(action: () => Promise<MovePageResult | RenameFolderResult | null>) {
+    return withFileOperation(async () => {
+      if (!(await editorSessionStore.flush())) {
+        showPopupError($editorSessionStore.error ?? "Save or resolve the editor page before changing paths.");
+        return false;
+      }
+      const result = await action();
+      if (!result) return false;
 
-    if (currentFolder === targetFolder) {
+      const { oldPath, rewrittenPaths, warning } = result;
+      const newPath = "page" in result ? result.page.path : result.newPath;
+      const mapPath = (path: string) => "page" in result
+        ? (path === oldPath ? newPath : path)
+        : remapPathInsideFolder(path, oldPath, newPath);
+      if ("page" in result) {
+        const remapOrder = parentFolderPath(oldPath) === parentFolderPath(newPath)
+          ? remapManualPageOrderPath
+          : movePathBetweenManualOrderFolders;
+        persistManualPageOrder(remapOrder($workspaceStore.manualPageOrder, oldPath, newPath));
+      } else {
+        persistManualPageOrder(remapManualPageOrderFolder($workspaceStore.manualPageOrder, oldPath, newPath));
+        setExpandedFolders(new Set([...expandedFolders].map(mapPath)), false);
+      }
+      persistNavigation($workspaceStore.pageFavorites.map(mapPath), $workspaceStore.recentPages.map(mapPath));
+      const folder = "page" in result ? parentFolderPath(newPath) : newPath;
+      if (folder) openFolder(folder);
+
+      await updateOpenPages(mapPath, rewrittenPaths);
+      if (warning) showPopupError(warning.message, warning.detail ?? null);
       return true;
-    }
+    });
+  }
 
-    if (
-      $editorSessionStore.path === path &&
-      ($editorSessionStore.dirty || $editorSessionStore.saving || $editorSessionStore.conflict)
-    ) {
-      browseError = "Save or resolve the current editor page before moving it.";
-      moveError = browseError;
-      return false;
-    }
-
-    const result = await workspaceStore.movePage(path, targetFolder);
-    if (!result) {
-      moveError = $workspaceStore.error || "Page could not be moved.";
-      return false;
-    }
-
-    const movedPath = result.page.path;
-    persistManualPageOrder(
-      movePathBetweenManualOrderFolders($workspaceStore.manualPageOrder, result.oldPath, movedPath),
-    );
-    persistNavigation(
-      $workspaceStore.pageFavorites.map((favoritePath) =>
-        favoritePath === result.oldPath ? movedPath : favoritePath,
-      ),
-      $workspaceStore.recentPages.map((recentPath) =>
-        recentPath === result.oldPath ? movedPath : recentPath,
-      ),
-    );
-
-    if (targetFolder) {
-      openFolder(targetFolder);
-    }
-
-    if ($editorSessionStore.path === result.oldPath) {
-      await editorSessionStore.open(movedPath);
-    }
-
-    if ($rightPaneStore.path === result.oldPath) {
-      await rightPaneStore.open(movedPath);
-    }
-
-    await rightPaneStore.refresh();
-    void taskStore.refresh();
-    return true;
+  async function movePageToFolder(path: string, targetFolder: string) {
+    if (parentFolderPath(path) === targetFolder) return true;
+    return changePath(() => workspaceStore.movePage(path, targetFolder));
   }
 
   async function moveFolderToFolder(path: string, targetFolder: string) {
-    if (targetFolder === path || pathIsInsideFolder(targetFolder, path)) {
+    if (pathIsInsideFolder(targetFolder, path)) {
       moveError = "Cannot move a folder into itself.";
       return false;
     }
-
-    if (
-      $editorSessionStore.path &&
-      pathIsInsideFolder($editorSessionStore.path, path) &&
-      ($editorSessionStore.dirty || $editorSessionStore.saving || $editorSessionStore.conflict)
-    ) {
-      browseError = "Save or resolve the current editor page before moving its folder.";
-      moveError = browseError;
-      return false;
-    }
-
-    const result = await workspaceStore.moveFolder(path, targetFolder);
-    if (!result) {
-      moveError = $workspaceStore.error || "Folder could not be moved.";
-      return false;
-    }
-
-    persistManualPageOrder(
-      remapManualPageOrderFolder($workspaceStore.manualPageOrder, result.oldPath, result.newPath),
-    );
-    persistNavigation(
-      $workspaceStore.pageFavorites.map((favoritePath) =>
-        remapPathInsideFolder(favoritePath, result.oldPath, result.newPath),
-      ),
-      $workspaceStore.recentPages.map((recentPath) =>
-        remapPathInsideFolder(recentPath, result.oldPath, result.newPath),
-      ),
-    );
-    setExpandedFolders(
-      new Set(
-        [...expandedFolders].map((folderPath) =>
-          remapFolderPath(folderPath, result.oldPath, result.newPath),
-        ),
-      ),
-      false,
-    );
-
-    openFolder(result.newPath);
-
-    if ($editorSessionStore.path && pathIsInsideFolder($editorSessionStore.path, result.oldPath)) {
-      await editorSessionStore.open(
-        remapPathInsideFolder($editorSessionStore.path, result.oldPath, result.newPath),
-      );
-    }
-
-    if ($rightPaneStore.path && pathIsInsideFolder($rightPaneStore.path, result.oldPath)) {
-      await rightPaneStore.open(
-        remapPathInsideFolder($rightPaneStore.path, result.oldPath, result.newPath),
-      );
-    }
-
-    await rightPaneStore.refresh();
-    void taskStore.refresh();
-    return true;
+    return changePath(() => workspaceStore.moveFolder(path, targetFolder));
   }
 
   async function deleteFolder(path: string) {
     const result = await workspaceStore.deleteFolder(path);
     if (!result) return false;
-    removeDeletedPaths((candidate) => pathIsInsideFolder(candidate, result.deletedPath) ? null : candidate);
+    await updateOpenPages((candidate) => pathIsInsideFolder(candidate, result.deletedPath) ? null : candidate);
     persistNavigation(
       $workspaceStore.pageFavorites.filter(
         (favoritePath) =>
@@ -1094,8 +1030,6 @@
       new Set([...expandedFolders].filter((folderPath) => !pathIsInsideFolder(folderPath, result.deletedPath))),
       false,
     );
-    await rightPaneStore.refresh();
-    void taskStore.refresh();
     return true;
   }
 
@@ -1233,7 +1167,6 @@
           ? await moveFolderToFolder(node.path, targetFolder)
           : await movePageToFolder(node.path, targetFolder);
         if (!moved) {
-          batchMoveError = $workspaceStore.error || "Selection could not be moved.";
           return;
         }
       }
@@ -1457,11 +1390,11 @@
     renameError = null;
 
     try {
-      if (renameDialog.kind === "page") {
-        await performPageRename(renameDialog.path, newName);
-      } else {
-        await performFolderRename(renameDialog.path, newName);
-      }
+      const { kind, path } = renameDialog;
+      const renamed = await changePath(() => kind === "page"
+        ? workspaceStore.renamePage(path, newName)
+        : workspaceStore.renameFolder(path, newName));
+      if (renamed) renameDialog = null;
     } finally {
       renameSubmitting = false;
     }
@@ -1481,89 +1414,6 @@
     }
 
     return null;
-  }
-
-  async function performPageRename(path: string, newName: string) {
-    const result = await workspaceStore.renamePage(path, newName);
-    if (!result) {
-      renameError = $workspaceStore.error || "Page could not be renamed.";
-      return;
-    }
-
-    const renamedPath = result.page.path;
-    persistManualPageOrder(
-      remapManualPageOrderPath($workspaceStore.manualPageOrder, result.oldPath, renamedPath),
-    );
-    persistNavigation(
-      $workspaceStore.pageFavorites.map((favoritePath) =>
-        favoritePath === result.oldPath ? renamedPath : favoritePath,
-      ),
-      $workspaceStore.recentPages.map((recentPath) =>
-        recentPath === result.oldPath ? renamedPath : recentPath,
-      ),
-    );
-
-    const renamedFolder = renamedPath.split("/").slice(0, -1).join("/");
-    if (renamedFolder) {
-      openFolder(renamedFolder);
-    }
-
-    if ($editorSessionStore.path === result.oldPath) {
-      await editorSessionStore.open(renamedPath);
-    }
-
-    if ($rightPaneStore.path === result.oldPath) {
-      await rightPaneStore.open(renamedPath);
-    }
-
-    await rightPaneStore.refresh();
-    void taskStore.refresh();
-    renameDialog = null;
-  }
-
-  async function performFolderRename(path: string, newName: string) {
-    const result = await workspaceStore.renameFolder(path, newName);
-    if (!result) {
-      renameError = $workspaceStore.error || "Folder could not be renamed.";
-      return;
-    }
-    persistManualPageOrder(
-      remapManualPageOrderFolder($workspaceStore.manualPageOrder, result.oldPath, result.newPath),
-    );
-    persistNavigation(
-      $workspaceStore.pageFavorites.map((favoritePath) =>
-        remapPathInsideFolder(favoritePath, result.oldPath, result.newPath),
-      ),
-      $workspaceStore.recentPages.map((recentPath) =>
-        remapPathInsideFolder(recentPath, result.oldPath, result.newPath),
-      ),
-    );
-    setExpandedFolders(
-      new Set(
-        [...expandedFolders].map((folderPath) =>
-          remapFolderPath(folderPath, result.oldPath, result.newPath),
-        ),
-      ),
-      false,
-    );
-
-    openFolder(result.newPath);
-
-    if ($editorSessionStore.path && pathIsInsideFolder($editorSessionStore.path, result.oldPath)) {
-      await editorSessionStore.open(
-        remapPathInsideFolder($editorSessionStore.path, result.oldPath, result.newPath),
-      );
-    }
-
-    if ($rightPaneStore.path && pathIsInsideFolder($rightPaneStore.path, result.oldPath)) {
-      await rightPaneStore.open(
-        remapPathInsideFolder($rightPaneStore.path, result.oldPath, result.newPath),
-      );
-    }
-
-    await rightPaneStore.refresh();
-    void taskStore.refresh();
-    renameDialog = null;
   }
 
   function initialExpandedFolders(savedFolders: string[] | null) {
@@ -1610,10 +1460,6 @@
   }
 
   function remapPathInsideFolder(path: string, oldFolder: string, newFolder: string) {
-    return pathIsInsideFolder(path, oldFolder) ? `${newFolder}${path.slice(oldFolder.length)}` : path;
-  }
-
-  function remapFolderPath(path: string, oldFolder: string, newFolder: string) {
     return pathIsInsideFolder(path, oldFolder) ? `${newFolder}${path.slice(oldFolder.length)}` : path;
   }
 
@@ -1713,9 +1559,9 @@
     const next: Record<string, string[]> = {};
 
     for (const [folderPath, childPaths] of Object.entries(manualPageOrder)) {
-      const remappedFolderPath = remapFolderPath(folderPath, oldFolder, newFolder);
+      const remappedFolderPath = remapPathInsideFolder(folderPath, oldFolder, newFolder);
       const remappedChildPaths = childPaths.map((childPath) =>
-        remapFolderPath(childPath, oldFolder, newFolder),
+        remapPathInsideFolder(childPath, oldFolder, newFolder),
       );
       next[remappedFolderPath] = remappedChildPaths;
     }

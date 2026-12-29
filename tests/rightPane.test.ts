@@ -91,6 +91,23 @@ test("tracks right-pane back and forward history", async () => {
   assert.equal(get(store).canGoForward, false);
 });
 
+test("renaming an active page updates the view and both navigation stacks", async () => {
+  const store = createRightPaneStore({ getPageView: async (path) => pageView(path) });
+  await store.open("A.md");
+  await store.open("old/B.md");
+  await store.open("old/C.md");
+  await store.goBack();
+  store.mapPaths((path) => path.replace(/^old\//, "new/"));
+  await store.refresh();
+  assert.equal(get(store).pageView?.page.path, "new/B.md");
+  await store.goBack();
+  assert.equal(get(store).path, "A.md");
+  await store.goForward();
+  assert.equal(get(store).path, "new/B.md");
+  await store.goForward();
+  assert.equal(get(store).path, "new/C.md");
+});
+
 test("deleting the active page preserves navigation to earlier pages", async () => {
   const store = createRightPaneStore({ getPageView: async (path) => pageView(path) });
   await store.open("A.md");

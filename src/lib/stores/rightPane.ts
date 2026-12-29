@@ -153,7 +153,10 @@ export function createRightPaneStore(dependencies: RightPaneDependencies = defau
       const availability = navigationHistory.mapPaths(mapPath);
       const path = currentState.path && mapPath(currentState.path);
       if (path || !currentState.path) {
-        update((state) => ({ ...state, path, ...availability }));
+        update((state) => ({
+          ...state, path, ...availability,
+          pageView: path === state.path ? state.pageView : null,
+        }));
         return;
       }
 

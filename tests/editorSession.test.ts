@@ -567,6 +567,60 @@ test("reveals a line in the current editor page without reloading dirty content"
   assert.equal(state.revealToken, 1);
 });
 
+test("refreshes a rewritten source and saves against the new hash without adding history", async () => {
+  let disk = page("[[B]]", "h0");
+  const reads: (boolean | undefined)[] = [];
+  const store = createEditorSessionStore({
+    openPage: async (path, readOnly) => {
+      reads.push(readOnly);
+      return { ...disk, path };
+    },
+    savePage: async (path, content, _modifiedAt, hash) => {
+      assert.equal(hash, "h1");
+      assert.equal(content, "[[C]] edited");
+      return { status: "saved", path, contentHash: "h2", modifiedAt: "m2" };
+    },
+    refreshRightPane: async () => {},
+    autoSaveDelayMs: 10000,
+  });
+  await store.open("A.md");
+  disk = { ...page("[[C]]", "h1"), modifiedAt: "m1" };
+  await store.mapPaths((path) => path === "B.md" ? "C.md" : path, ["A.md"]);
+  assert.deepEqual(reads, [undefined, true]);
+  assert.equal(get(store).content, "[[C]]");
+  assert.equal(get(store).modifiedAt, "m1");
+  assert.equal(get(store).canGoBack, false);
+  assert.equal(await store.save("[[C]] edited"), true);
+  await store.open("B.md");
+  await store.mapPaths((path) => path === "B.md" ? "C.md" : path);
+  assert.equal(get(store).path, "C.md");
+  await store.goBack();
+  assert.equal(get(store).path, "A.md");
+  await store.goForward();
+  assert.equal(get(store).path, "C.md");
+});
+
+test("keeps a new draft when a link rewrite is reloaded during typing", async () => {
+  let finish!: (value: PageContent) => void;
+  const reading = new Promise<PageContent>((resolve) => { finish = resolve; });
+  const store = createEditorSessionStore({
+    openPage: async (_path, readOnly) => readOnly ? reading : page("[[B]]", "h0"),
+    savePage: async () => { throw new Error("unexpected save"); },
+    refreshRightPane: async () => {},
+    autoSaveDelayMs: 10000,
+  });
+  await store.open("Inbox.md");
+  const pending = store.mapPaths((path) => path, ["Inbox.md"]);
+  store.setContent("draft [[B]]");
+  finish(page("[[C]]", "h1"));
+  await pending;
+  assert.equal(get(store).content, "draft [[B]]");
+  assert.equal(get(store).diskContent, "[[C]]");
+  assert.equal(get(store).conflict, true);
+  assert.equal(await store.flush(), false);
+  store.clear();
+});
+
 test("tracks editor back and forward history", async () => {
   const store = createEditorSessionStore({
     openPage: async (path) => ({

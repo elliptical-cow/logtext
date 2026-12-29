@@ -348,13 +348,34 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
       return;
     }
 
+    if (await readDiskVersion(path, true)) {
+      dependencies.notifyPageChanged?.(path);
+      await dependencies.refreshPages?.();
+      await dependencies.refreshRightPane();
+    }
+  }
+
+  async function readDiskVersion(path: string, discardDraft: boolean) {
+    const previousContent = currentState.content;
     clearSaveTimer();
     const requestId = ++openSequence;
     update((state) => ({ ...state, loading: true, error: null }));
     try {
       const page = await dependencies.openPage(path, true);
       if (requestId !== openSequence) {
-        return;
+        return false;
+      }
+      if (currentState.content !== previousContent || (!discardDraft && currentState.dirty)) {
+        update((state) => ({
+          ...state,
+          modifiedAt: page.modifiedAt,
+          contentHash: page.contentHash,
+          loading: false,
+          conflict: true,
+          diskContent: page.content,
+          error: conflictMessage,
+        }));
+        return false;
       }
       update((state) => ({
         ...state,
@@ -366,13 +387,12 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
         diskContent: null,
         error: null,
       }));
-      dependencies.notifyPageChanged?.(page.path);
-      await dependencies.refreshPages?.();
-      await dependencies.refreshRightPane();
+      return true;
     } catch (error) {
       if (requestId === openSequence) {
-        update((state) => ({ ...state, loading: false, error: toErrorMessage(error) }));
+        update((state) => ({ ...state, loading: false, conflict: true, error: toErrorMessage(error) }));
       }
+      return false;
     }
   }
 
@@ -560,11 +580,14 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
       navigationHistory.clear();
       set(initialState);
     },
-    mapPaths(mapPath: PathMapping) {
+    async mapPaths(mapPath: PathMapping, rewrittenPaths: readonly string[] = []) {
       const availability = navigationHistory.mapPaths(mapPath);
       const path = currentState.path && mapPath(currentState.path);
       if (path || !currentState.path) {
         update((state) => ({ ...state, path, ...availability }));
+        if (path && rewrittenPaths.includes(path)) {
+          await readDiskVersion(path, false);
+        }
         return;
       }
 
