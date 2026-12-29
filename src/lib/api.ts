@@ -279,8 +279,8 @@ export function renameFolder(path: string, newName: string): Promise<RenameFolde
   return invokeTauri<RenameFolderResult>("rename_folder", { path, newName });
 }
 
-export function openPage(path: string): Promise<PageContent> {
-  return invokeTauri<PageContent>("open_page", { path });
+export function openPage(path: string, readOnly = false): Promise<PageContent> {
+  return invokeTauri<PageContent>("open_page", { path, readOnly });
 }
 
 export function savePage(

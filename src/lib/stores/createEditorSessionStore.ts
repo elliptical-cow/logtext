@@ -54,8 +54,10 @@ const initialState: EditorSessionState = {
   error: null,
 };
 
+const conflictMessage = "File changed on disk. Reload from disk or overwrite disk.";
+
 export type EditorSessionDependencies = {
-  openPage: (path: string) => Promise<PageContent>;
+  openPage: (path: string, readOnly?: boolean) => Promise<PageContent>;
   savePage: (
     path: string,
     content: string,
@@ -194,14 +196,7 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
       }));
     }
 
-    const state =
-      contentOverride === undefined
-        ? currentState
-        : {
-            ...currentState,
-            content: contentOverride,
-            dirty: currentState.dirty || contentOverride !== currentState.content,
-          };
+    const state = currentState;
 
     if (state.saving) {
       pendingSave = true;
@@ -235,7 +230,6 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
       );
 
       if (result.status === "saved") {
-        const savedPage = await dependencies.openPage(result.path);
         let needsFollowUpSave = false;
 
         update((value) => {
@@ -251,14 +245,13 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
 
           return {
             ...value,
-            path: savedPage.path,
-            content: changedSinceSave ? value.content : savedPage.content,
-            modifiedAt: savedPage.modifiedAt,
-            contentHash: savedPage.contentHash,
-            revealLine: value.revealLine,
-            revealToken: value.revealToken,
+            path: result.path,
+            modifiedAt: result.modifiedAt,
+            contentHash: result.contentHash,
             saving: false,
             dirty: changedSinceSave,
+            conflict: false,
+            diskContent: null,
             error: null,
           };
         });
@@ -275,7 +268,7 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
           }
         }
 
-        dependencies.notifyPageChanged?.(savedPage.path);
+        dependencies.notifyPageChanged?.(result.path);
         await dependencies.refreshPages?.();
         await dependencies.refreshRightPane();
         return true;
@@ -293,7 +286,7 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
           saving: false,
           conflict: true,
           diskContent: result.diskContent,
-          error: "File changed on disk. Reload from disk or overwrite disk.",
+          error: conflictMessage,
         };
       });
       pendingSave = false;
@@ -318,10 +311,36 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
   }
 
   async function reloadFromDisk() {
-    if (!currentState.path) {
+    const { path, conflict, loading, saving } = currentState;
+    if (!path || !conflict || loading || saving) {
       return;
     }
-    await open(currentState.path, { forceReload: true });
+
+    clearSaveTimer();
+    const requestId = ++openSequence;
+    update((state) => ({ ...state, loading: true, error: null }));
+    try {
+      const page = await dependencies.openPage(path, true);
+      if (requestId !== openSequence) {
+        return;
+      }
+      update((state) => ({
+        ...state,
+        ...page,
+        loading: false,
+        dirty: false,
+        conflict: false,
+        diskContent: null,
+        error: null,
+      }));
+      dependencies.notifyPageChanged?.(page.path);
+      await dependencies.refreshPages?.();
+      await dependencies.refreshRightPane();
+    } catch (error) {
+      if (requestId === openSequence) {
+        update((state) => ({ ...state, loading: false, error: toErrorMessage(error) }));
+      }
+    }
   }
 
   async function goBack() {
@@ -346,17 +365,15 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
   }
 
   async function overwriteDisk() {
-    if (!currentState.path) {
+    const { path, conflict, loading, saving } = currentState;
+    if (!path || !conflict || loading || saving) {
       return;
     }
 
-    update((value) => ({
-      ...value,
-      conflict: false,
-      diskContent: null,
-      dirty: true,
-    }));
-    await save();
+    update((state) => ({ ...state, conflict: false, dirty: true }));
+    if (!(await save()) && currentState.diskContent !== null) {
+      update((state) => ({ ...state, conflict: true }));
+    }
   }
 
   return {
@@ -366,6 +383,11 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
     goForward,
     clearError() {
       update((state) => ({ ...state, error: null }));
+    },
+    showConflict() {
+      if (currentState.conflict) {
+        update((state) => ({ ...state, error: conflictMessage }));
+      }
     },
     setContent(content: string, saveImmediately = false) {
       update((state) => {
@@ -511,6 +533,7 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
       clearSaveTimer();
       pendingSave = false;
       pendingImmediateSave = false;
+      openSequence += 1;
       navigationHistory.clear();
       set(initialState);
     },

@@ -9,7 +9,8 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use crate::app_state::WorkspaceState;
-use crate::dto::SavePageResultDto;
+use crate::dto::{PageContentDto, SavePageResultDto};
+use crate::index::page_index::markdown_with_default_h1;
 use crate::workspace::paths::resolve_workspace_relative_path;
 use crate::workspace::scanner::file_modified_at_millis;
 
@@ -24,6 +25,36 @@ pub fn content_hash(content: &str) -> String {
     }
 
     format!("{hash:016x}")
+}
+
+pub(crate) fn open_page_in_workspace(
+    workspace: &mut WorkspaceState,
+    path: String,
+    read_only: bool,
+) -> Result<PageContentDto, String> {
+    let absolute_path = resolve_workspace_relative_path(&workspace.root, &path)
+        .ok_or_else(|| "Invalid page path".to_string())?;
+    if !absolute_path.is_file() {
+        return Err("Page does not exist".to_string());
+    }
+
+    let mut content = fs::read_to_string(&absolute_path)
+        .map_err(|error| format!("Failed to read page '{path}': {error}"))?;
+    if !read_only {
+        if let Some(updated) = markdown_with_default_h1(&content, &path) {
+            fs::write(&absolute_path, &updated)
+                .map_err(|error| format!("Failed to add page heading '{path}': {error}"))?;
+            content = updated;
+            workspace.index_page_content(path.clone(), content.clone());
+        }
+    }
+
+    Ok(PageContentDto {
+        path,
+        content_hash: content_hash(&content),
+        content,
+        modified_at: modified_at_millis(&absolute_path)?,
+    })
 }
 
 pub(crate) fn save_page_to_disk(
@@ -116,6 +147,30 @@ mod tests {
     use crate::workspace_index::reindex_workspace;
 
     static TEMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    #[test]
+    fn read_only_reload_preserves_headingless_file_until_normal_open() {
+        let root = temp_workspace();
+        let path = root.join("Inbox.md");
+        fs::write(&path, "external text").unwrap();
+        let mut workspace = WorkspaceState {
+            root: root.clone(),
+            config: WorkspaceConfig::default(),
+            folders: Vec::new(),
+            pages: PageIndex::default(),
+            backlinks: BacklinkIndex::default(),
+            contents: ContentSnapshot::default(),
+        };
+        let reloaded = open_page_in_workspace(&mut workspace, "Inbox.md".into(), true).unwrap();
+        assert_eq!(reloaded.content, "external text");
+        assert_eq!(reloaded.content_hash, content_hash("external text"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "external text");
+
+        let opened = open_page_in_workspace(&mut workspace, "Inbox.md".into(), false).unwrap();
+        assert_eq!(opened.content, "# Inbox\n\nexternal text");
+        assert_eq!(fs::read_to_string(path).unwrap(), opened.content);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn workspace_save_updates_page_title_and_backlinks() {

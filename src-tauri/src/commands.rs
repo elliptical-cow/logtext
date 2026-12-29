@@ -4,7 +4,6 @@
 //! application state, and delegate filesystem or domain work to focused
 //! modules. New file-operation logic should normally live outside this module.
 
-use std::fs;
 use std::path::PathBuf;
 
 use tauri::{AppHandle, Manager, State};
@@ -20,10 +19,10 @@ use crate::dto::{
     WorkspaceStateDto,
 };
 use crate::index::backlink_index::BacklinkIndex;
-use crate::index::page_index::{markdown_with_default_h1, PageIndex};
+use crate::index::page_index::PageIndex;
 #[cfg(test)]
-use crate::page_io::save_page_to_disk;
-use crate::page_io::{content_hash, modified_at_millis, save_page_in_workspace};
+use crate::page_io::{content_hash, modified_at_millis, save_page_to_disk};
+use crate::page_io::{open_page_in_workspace, save_page_in_workspace};
 use crate::page_ops::{
     create_folder_in_workspace, create_page_in_workspace, delete_folder_in_workspace,
     delete_page_in_workspace, move_folder_in_workspace, move_page_in_workspace,
@@ -37,7 +36,6 @@ use crate::query::{
 };
 use crate::user_config::{load_or_create_user_config, save_last_workspace};
 use crate::watcher::start_workspace_watcher;
-use crate::workspace::paths::resolve_workspace_relative_path;
 use crate::workspace_config::load_or_create_workspace_config;
 use crate::workspace_index::reindex_workspace;
 
@@ -167,33 +165,13 @@ pub fn rename_folder(
 }
 
 #[tauri::command]
-pub fn open_page(path: String, state: State<'_, AppState>) -> Result<PageContentDto, String> {
+pub fn open_page(
+    path: String,
+    read_only: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<PageContentDto, String> {
     state.with_workspace_mut(|workspace| {
-        let absolute_path = resolve_workspace_relative_path(&workspace.root, &path)
-            .ok_or_else(|| "Invalid page path".to_string())?;
-
-        if !absolute_path.is_file() {
-            return Err("Page does not exist".to_string());
-        }
-
-        let mut content = fs::read_to_string(&absolute_path)
-            .map_err(|error| format!("Failed to read page '{}': {error}", path))?;
-
-        if let Some(updated_content) = markdown_with_default_h1(&content, &path) {
-            fs::write(&absolute_path, &updated_content)
-                .map_err(|error| format!("Failed to add page heading '{}': {error}", path))?;
-            content = updated_content;
-            workspace.index_page_content(path.clone(), content.clone());
-        }
-
-        let modified_at = modified_at_millis(&absolute_path)?;
-
-        Ok(PageContentDto {
-            path,
-            content_hash: content_hash(&content),
-            content,
-            modified_at,
-        })
+        open_page_in_workspace(workspace, path, read_only.unwrap_or(false))
     })?
 }
 

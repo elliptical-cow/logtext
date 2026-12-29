@@ -269,6 +269,124 @@ test("saves a command change immediately after an in-flight save", async () => {
   assert.deepEqual(saveCalls, ["typing", "command result"]);
 });
 
+test("keeps the saved hash when the disk changes during a local follow-up edit", async () => {
+  let disk = page("original", "h0");
+  const hashes: string[] = [];
+  const store = createEditorSessionStore({
+    openPage: async () => disk,
+    savePage: async (path, content, _modifiedAt, hash) => {
+      hashes.push(hash);
+      if (hash !== disk.contentHash) {
+        return {
+          status: "conflict", path,
+          currentModifiedAt: disk.modifiedAt,
+          currentContentHash: disk.contentHash,
+          diskContent: disk.content,
+        };
+      }
+      disk = page(content, "h1");
+      const saved = { status: "saved" as const, ...disk };
+      if (content === "A") {
+        store.setContent("B");
+        disk = page("C", "external");
+      }
+      return saved;
+    },
+    refreshRightPane: async () => {},
+    autoSaveDelayMs: 10000,
+  });
+  await store.open("Inbox.md");
+  await store.save("A");
+  await store.save();
+  assert.deepEqual(hashes, ["h0", "h1"]);
+  assert.equal(disk.content, "C");
+  assert.equal(get(store).content, "B");
+  assert.equal(get(store).conflict, true);
+});
+
+test("reloads the latest disk content after a conflict without saving the draft", async () => {
+  let disk = page("original", "h0");
+  let writes = 0;
+  const reads: boolean[] = [];
+  const store = createEditorSessionStore({
+    openPage: async (_path, readOnly = false) => {
+      reads.push(readOnly);
+      return disk;
+    },
+    savePage: async (path) => {
+      writes++;
+      return {
+        status: "conflict", path,
+        currentModifiedAt: "m1",
+        currentContentHash: "h1",
+        diskContent: "first external change",
+      };
+    },
+    refreshRightPane: async () => {},
+    autoSaveDelayMs: 10000,
+  });
+  await store.open("Inbox.md");
+  await store.save("draft");
+  assert.equal(await store.open("Other.md"), false);
+  disk = page("latest external change", "h2");
+  await store.reloadFromDisk();
+  assert.deepEqual(reads, [false, true]);
+  assert.equal(writes, 1);
+  assert.equal(get(store).content, disk.content);
+  assert.equal(get(store).contentHash, "h2");
+  assert.equal(get(store).dirty, false);
+  assert.equal(get(store).conflict, false);
+  assert.equal(get(store).diskContent, null);
+});
+
+test("keeps the draft and conflict actions when disk reload fails", async () => {
+  const store = createEditorSessionStore({
+    openPage: async (_path, readOnly) => {
+      if (readOnly) throw new Error("file unavailable");
+      return page("original", "h0");
+    },
+    savePage: async (path) => ({
+      status: "conflict", path,
+      currentModifiedAt: "m1",
+      currentContentHash: "h1",
+      diskContent: "external",
+    }),
+    refreshRightPane: async () => {},
+    autoSaveDelayMs: 10000,
+  });
+  await store.open("Inbox.md");
+  await store.save("draft");
+  await store.reloadFromDisk();
+  assert.equal(get(store).error, "file unavailable");
+  assert.equal(get(store).loading, false);
+  assert.equal(get(store).content, "draft");
+  assert.equal(get(store).conflict, true);
+  assert.equal(get(store).dirty, true);
+  store.clearError();
+  store.showConflict();
+  assert.match(get(store).error ?? "", /Reload from disk/);
+});
+
+test("checks the last conflict hash on overwrite and keeps a newer disk change", async () => {
+  const hashes: string[] = [];
+  const store = savingStore(async (path, _content, _modifiedAt, hash) => {
+    hashes.push(hash);
+    return {
+      status: "conflict", path,
+      currentModifiedAt: "m1",
+      currentContentHash: hash === "h0" ? "h1" : "h2",
+      diskContent: hash === "h0" ? "external" : "newer",
+    };
+  });
+  await store.open("Inbox.md");
+  await store.save("draft");
+  await store.overwriteDisk();
+  assert.deepEqual(hashes, ["h0", "h1"]);
+  assert.equal(get(store).diskContent, "newer");
+  assert.equal(get(store).content, "draft");
+  assert.equal(get(store).conflict, true);
+});
+
 test("reports a save conflict as unsuccessful", async () => {
   const store = savingStore(async () => ({
     status: "conflict",
@@ -355,7 +473,7 @@ test("saves dirty content before opening another editor page", async () => {
   await store.open("Projects.md");
 
   assert.deepEqual(savedContents, ["unsaved edit"]);
-  assert.deepEqual(openedPaths, ["Inbox.md", "Inbox.md", "Projects.md"]);
+  assert.deepEqual(openedPaths, ["Inbox.md", "Projects.md"]);
   assert.equal(get(store).path, "Projects.md");
   assert.equal(get(store).dirty, false);
 });

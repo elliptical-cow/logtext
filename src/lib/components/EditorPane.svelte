@@ -190,6 +190,11 @@
         </button>
       </div>
       <h2>{$editorSessionStore.path ?? "Editor"}</h2>
+      {#if $editorSessionStore.conflict && !$editorSessionStore.loading}
+        <button type="button" on:click={() => editorSessionStore.showConflict()}>
+          Resolve conflict
+        </button>
+      {/if}
       <button
         type="button"
         class="editor-save-button"
