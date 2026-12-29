@@ -30,6 +30,24 @@ function task(path: string): TaskItem {
   };
 }
 
+test("keeps the newest task data when a second watcher batch arrives during loading", async () => {
+  const first = deferred<TaskItem[]>();
+  const second = deferred<TaskItem[]>();
+  let requests = 0;
+  const store = createTaskStore(() => (++requests === 1 ? first.promise : second.promise));
+  const oldRefresh = store.refresh();
+  const newRefresh = store.refresh();
+  first.resolve([task("Old.md")]);
+  await oldRefresh;
+  assert.equal(get(store).loading, true);
+  assert.deepEqual(get(store).tasks, []);
+  second.resolve([task("New.md")]);
+  await newRefresh;
+  assert.equal(requests, 2);
+  assert.equal(get(store).loading, false);
+  assert.deepEqual(get(store).tasks.map((item) => item.path), ["New.md"]);
+});
+
 test("ignores stale task responses after clear and a newer refresh", async () => {
   const first = deferred<TaskItem[]>();
   const second = deferred<TaskItem[]>();

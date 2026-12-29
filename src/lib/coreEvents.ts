@@ -63,11 +63,6 @@ export async function setupCoreEvents() {
     }
 
     await workspaceStore.refreshPages();
-    if (!get(workspaceStore).root) {
-      return;
-    }
-
-    await taskStore.refresh();
   });
 
   await onCoreEvent("index-updated", async () => {
@@ -75,12 +70,8 @@ export async function setupCoreEvents() {
       return;
     }
 
-    await rightPaneStore.refresh();
-    if (!get(workspaceStore).root) {
-      return;
-    }
-
-    await taskStore.refresh();
+    // The watcher emits both events for each batch. Only the index event reloads tasks.
+    await Promise.all([rightPaneStore.refresh(), taskStore.refresh()]);
   });
 
   await onCoreEvent(
