@@ -232,6 +232,7 @@
       bind:this={editor}
       value={$editorSessionStore.content}
       documentPath={$editorSessionStore.path}
+      reloadToken={$editorSessionStore.reloadToken}
       pages={$workspaceStore.pages}
       taskStates={$workspaceStore.taskStates}
       taskStateColors={$workspaceStore.taskStateColors}
@@ -246,7 +247,7 @@
       onChange={(content, saveImmediately) => editorSessionStore.setContent(content, saveImmediately)}
       onSave={(content) => void editorSessionStore.save(content)}
       onEditorHistoryChange={(path) => appUndoStore.recordEditorChange(path)}
-      onEditorHistoryDiscard={(path) => appUndoStore.discardEditorHistory(path)}
+      onEditorHistoryDiscard={(path, reloaded) => appUndoStore.discardEditorHistory(path, reloaded)}
       onOpenWikiLink={openWikiTarget}
       onMissingWikiLink={requestMissingPage}
       onOpenSourceLineInRightPane={openCurrentLineInRightPane}

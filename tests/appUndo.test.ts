@@ -226,6 +226,23 @@ test("routes status and priority undo through an open editor page", async () => 
   );
 });
 
+test("disk reload drops only the replaced page's editor and mutation history", async () => {
+  const { dependencies } = baseHarness(editorState("Inbox.md", "- [x] Item"));
+  const store = createAppUndoStore(dependencies);
+  const checkbox = {
+    kind: "checkbox" as const, path: "Inbox.md", line: 1,
+    beforeChecked: false, afterChecked: true,
+  };
+  store.push({ ...checkbox, path: "Other.md" });
+  store.push(checkbox);
+  store.recordEditorChange("Inbox.md");
+  await store.undoLast();
+  assert.equal(get(store).redoStack.length, 1);
+  store.discardEditorHistory("Inbox.md", true);
+  assert.deepEqual(get(store).undoStack, [{ ...checkbox, path: "Other.md" }]);
+  assert.deepEqual(get(store).redoStack, []);
+});
+
 test("records each CodeMirror history group supplied by the editor", () => {
   const editor = editorState("Inbox.md", "Text");
   const { dependencies } = baseHarness(editor);

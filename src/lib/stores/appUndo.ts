@@ -189,16 +189,14 @@ export function createAppUndoStore(dependencies: AppUndoDependencies = defaultDe
         }),
       );
     },
-    discardEditorHistory(path: string | null) {
+    discardEditorHistory(path: string | null, reloaded = false) {
+      const keep = (operation: AppUndoOperation) =>
+        operation.path !== path || (!reloaded && operation.kind !== "editor-change");
       update((state) =>
         withLabels({
           ...state,
-          undoStack: state.undoStack.filter(
-            (operation) => operation.kind !== "editor-change" || operation.path !== path,
-          ),
-          redoStack: state.redoStack.filter(
-            (operation) => operation.kind !== "editor-change" || operation.path !== path,
-          ),
+          undoStack: state.undoStack.filter(keep),
+          redoStack: state.redoStack.filter(keep),
           error: null,
         }),
       );

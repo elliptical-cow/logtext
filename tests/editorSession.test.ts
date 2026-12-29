@@ -329,7 +329,9 @@ test("reloads the latest disk content after a conflict without saving the draft"
   await store.save("draft");
   assert.equal(await store.open("Other.md"), false);
   disk = page("latest external change", "h2");
+  const beforeReload = get(store).reloadToken;
   await store.reloadFromDisk();
+  assert.equal(get(store).reloadToken, beforeReload + 1);
   assert.deepEqual(reads, [false, true]);
   assert.equal(writes, 1);
   assert.equal(get(store).content, disk.content);
@@ -356,7 +358,9 @@ test("keeps the draft and conflict actions when disk reload fails", async () => 
   });
   await store.open("Inbox.md");
   await store.save("draft");
+  const beforeReload = get(store).reloadToken;
   await store.reloadFromDisk();
+  assert.equal(get(store).reloadToken, beforeReload);
   assert.equal(get(store).error, "file unavailable");
   assert.equal(get(store).loading, false);
   assert.equal(get(store).content, "draft");

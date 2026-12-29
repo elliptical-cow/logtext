@@ -119,6 +119,7 @@
 
   export let value = "";
   export let documentPath: string | null = null;
+  export let reloadToken = 0;
   export let pages: PageSummary[] = [];
   export let taskStates: string[] = DEFAULT_TASK_STATES;
   export let taskStateColors: TaskStateColors = {};
@@ -133,7 +134,7 @@
   export let onChange: (value: string, saveImmediately?: boolean) => void = () => {};
   export let onSave: (content: string) => void = () => {};
   export let onEditorHistoryChange: (path: string | null) => void = () => {};
-  export let onEditorHistoryDiscard: (path: string | null) => void = () => {};
+  export let onEditorHistoryDiscard: (path: string | null, reloaded: boolean) => void = () => {};
   export let onOpenWikiLink: (path: string, targetPane: LinkTargetPane) => void = () => {};
   export let onMissingWikiLink: (path: string) => void = () => {};
   export let onOpenSourceLineInRightPane: (line: number) => void = () => {};
@@ -179,6 +180,7 @@
   let applyingExternalValue = false;
   let applyingHistoryCommand = false;
   let lastDocumentPath: string | null = null;
+  let lastReloadToken = 0;
   let lastRevealToken = 0;
   let suppressCheckboxClick = false;
   let suppressWikiLinkClick = false;
@@ -1521,6 +1523,7 @@
     window.addEventListener("logtext-collapse-all-blocks-below-level", handleCollapseBelowLevelEvent);
     window.addEventListener("logtext-expand-all-blocks", handleExpandAllBlocksEvent);
     lastDocumentPath = documentPath;
+    lastReloadToken = reloadToken;
     view = new EditorView({
       parent: host,
       state: createEditorState(value),
@@ -1529,10 +1532,12 @@
     emitEditorSelectionAvailability();
   });
 
-  $: if (view && documentPath !== lastDocumentPath) {
+  $: if (view && (documentPath !== lastDocumentPath || reloadToken !== lastReloadToken)) {
     slashDatePicker = null;
-    onEditorHistoryDiscard(lastDocumentPath);
+    // A disk reload replaces the entire document, even when the path stays the same.
+    onEditorHistoryDiscard(lastDocumentPath, documentPath === lastDocumentPath);
     lastDocumentPath = documentPath;
+    lastReloadToken = reloadToken;
     applyingExternalValue = true;
     view.setState(createEditorState(value));
     emitEditorHistoryAvailability();

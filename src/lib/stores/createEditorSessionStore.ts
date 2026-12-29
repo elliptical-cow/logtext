@@ -27,6 +27,7 @@ export type EditorSessionState = {
   contentHash: string | null;
   revealLine: number | null;
   revealToken: number;
+  reloadToken: number;
   loading: boolean;
   saving: boolean;
   dirty: boolean;
@@ -44,6 +45,7 @@ const initialState: EditorSessionState = {
   contentHash: null,
   revealLine: null,
   revealToken: 0,
+  reloadToken: 0,
   loading: false,
   saving: false,
   dirty: false,
@@ -164,6 +166,7 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
         contentHash: page.contentHash,
         revealLine: options.line ?? null,
         revealToken: options.line ? currentState.revealToken + 1 : currentState.revealToken,
+        reloadToken: currentState.reloadToken,
         loading: false,
         saving: false,
         dirty: false,
@@ -327,6 +330,7 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
       update((state) => ({
         ...state,
         ...page,
+        reloadToken: state.reloadToken + 1,
         loading: false,
         dirty: false,
         conflict: false,
