@@ -12,7 +12,10 @@ use crate::dto::{
     UpdateTaskPriorityResultDto, UpdateTaskStatusResultDto,
 };
 use crate::index::page_index::Page;
-use crate::parser::blocks::{parse_blocks_with_task_states, BlockAttribute, ParsedBlock};
+use crate::parser::blocks::{
+    checkbox_marker, list_marker_end, parse_blocks_with_task_states, parse_priority_cookie,
+    task_status_prefix, BlockAttribute, ParsedBlock,
+};
 use crate::parser::wiki_links::{parse_wiki_links, WikiLink};
 use crate::workspace::paths::workspace_write_path;
 
@@ -238,6 +241,7 @@ fn set_task_status_in_workspace(
 
     let blocks = parse_blocks_with_task_states(&content, &workspace.config.task_states);
     let task_block = find_block_by_start_line(&blocks, line)
+        .filter(|block| block.task_status.as_deref() == Some(current_status))
         .ok_or_else(|| format!("Task block on line {line} could not be parsed"))?;
     let normalized_status = if list_marker_end(line_text).is_some() {
         new_status.to_string()
@@ -303,18 +307,14 @@ fn set_task_status_in_workspace(
         updated_content.replace_range(range, &replacement);
     }
 
-    crate::atomic_write::replace_text(&absolute_path, &content, &updated_content)
-        .map_err(|error| format!("Failed to write page '{}': {error}", resolved_path))?;
-    workspace.index_page_content(resolved_path.clone(), updated_content.clone());
-
-    let blocks = parse_blocks_with_task_states(&updated_content, &workspace.config.task_states);
-    let heading_contexts = heading_contexts_by_line(&updated_content);
-    let mut tasks = Vec::new();
-    collect_task_items(&blocks, &page, workspace, &heading_contexts, &mut tasks);
-    let task = tasks
-        .into_iter()
-        .find(|task| task.line == line)
-        .ok_or_else(|| "Updated task could not be read back".to_string())?;
+    let task = save_task_change(
+        workspace,
+        &page,
+        &absolute_path,
+        &content,
+        updated_content,
+        line,
+    )?;
 
     Ok(UpdateTaskStatusResultDto {
         task,
@@ -350,7 +350,12 @@ fn child_attribute_indentation(content: &str, task_line: &str, task_block: &Pars
     }
 
     if let Some(marker_end) = list_marker_end(task_line) {
-        return " ".repeat(marker_end);
+        let indent = leading_indent_end(task_line);
+        return format!(
+            "{}{}",
+            &task_line[..indent],
+            " ".repeat(marker_end - indent)
+        );
     }
 
     format!("{}  ", &task_line[..leading_indent_end(task_line)])
@@ -490,6 +495,10 @@ pub(crate) fn update_task_priority_in_workspace(
     let line_text = &content[line_range.clone()];
     let status_span = task_status_span(line_text, &workspace.config.task_states)
         .ok_or_else(|| format!("Line {line} is not a recognized task"))?;
+    let blocks = parse_blocks_with_task_states(&content, &workspace.config.task_states);
+    if !find_block_by_start_line(&blocks, line).is_some_and(|block| block.task_status.is_some()) {
+        return Err(format!("Line {line} is not a recognized task"));
+    }
     let priority_span = task_priority_span(line_text, status_span.end);
 
     let mut updated_content = content.clone();
@@ -515,18 +524,14 @@ pub(crate) fn update_task_priority_in_workspace(
         (None, None) => {}
     }
 
-    crate::atomic_write::replace_text(&absolute_path, &content, &updated_content)
-        .map_err(|error| format!("Failed to write page '{}': {error}", resolved_path))?;
-    workspace.index_page_content(resolved_path.clone(), updated_content.clone());
-
-    let blocks = parse_blocks_with_task_states(&updated_content, &workspace.config.task_states);
-    let heading_contexts = heading_contexts_by_line(&updated_content);
-    let mut tasks = Vec::new();
-    collect_task_items(&blocks, &page, workspace, &heading_contexts, &mut tasks);
-    let task = tasks
-        .into_iter()
-        .find(|task| task.line == line)
-        .ok_or_else(|| "Updated task could not be read back".to_string())?;
+    let task = save_task_change(
+        workspace,
+        &page,
+        &absolute_path,
+        &content,
+        updated_content,
+        line,
+    )?;
 
     Ok(UpdateTaskPriorityResultDto { task })
 }
@@ -551,6 +556,10 @@ pub(crate) fn toggle_checkbox_in_workspace(
     let line_range = line_content_range(&content, line)
         .ok_or_else(|| format!("Checkbox line {line} does not exist"))?;
     let line_text = &content[line_range.clone()];
+    let blocks = parse_blocks_with_task_states(&content, &workspace.config.task_states);
+    if !find_block_by_start_line(&blocks, line).is_some_and(|block| !block.is_protected) {
+        return Err(format!("Line {line} is not an editable checkbox item"));
+    }
     let marker_span = checkbox_marker_span(line_text)
         .ok_or_else(|| format!("Line {line} is not a recognized checkbox item"))?;
     let current_marker = &line_text[marker_span.clone()];
@@ -572,6 +581,28 @@ pub(crate) fn toggle_checkbox_in_workspace(
         line,
         checked,
     })
+}
+
+fn save_task_change(
+    workspace: &mut WorkspaceState,
+    page: &Page,
+    absolute_path: &std::path::Path,
+    original: &str,
+    updated: String,
+    line: usize,
+) -> Result<TaskItemDto, String> {
+    let blocks = parse_blocks_with_task_states(&updated, &workspace.config.task_states);
+    let heading_contexts = heading_contexts_by_line(&updated);
+    let mut tasks = Vec::new();
+    collect_task_items(&blocks, page, workspace, &heading_contexts, &mut tasks);
+    let task = tasks
+        .into_iter()
+        .find(|task| task.line == line)
+        .ok_or_else(|| "Updated task could not be read back".to_string())?;
+    crate::atomic_write::replace_text(absolute_path, original, &updated)
+        .map_err(|error| format!("Failed to write page '{}': {error}", page.path))?;
+    workspace.index_page_content(page.path.clone(), updated);
+    Ok(task)
 }
 
 fn collect_task_items(
@@ -785,7 +816,9 @@ fn line_content_range(content: &str, target_line: usize) -> Option<std::ops::Ran
 
 fn task_status_span(line_text: &str, task_states: &[String]) -> Option<std::ops::Range<usize>> {
     let marker_end = list_marker_end(line_text).unwrap_or_else(|| leading_indent_end(line_text));
-    let after_checkbox = checkbox_end(&line_text[marker_end..])
+    let after_checkbox = checkbox_marker(&line_text[marker_end..])
+        .filter(|marker| line_text[marker_end + marker.len()..].starts_with(char::is_whitespace))
+        .map(str::len)
         .map(|offset| marker_end + offset)
         .unwrap_or(marker_end);
     let status_start = after_checkbox
@@ -793,10 +826,7 @@ fn task_status_span(line_text: &str, task_states: &[String]) -> Option<std::ops:
             .bytes()
             .take_while(|byte| *byte == b' ' || *byte == b'\t')
             .count();
-    task_states
-        .iter()
-        .filter(|state| is_task_status_boundary(&line_text[status_start..], state))
-        .max_by_key(|state| state.len())
+    task_status_prefix(&line_text[status_start..], task_states)
         .map(|state| status_start..status_start + state.len())
 }
 
@@ -813,21 +843,7 @@ fn task_priority_span(line_text: &str, status_end: usize) -> Option<TaskPriority
         .count();
     let priority_start = status_end + whitespace_len;
     let priority_text = &line_text[priority_start..];
-    let rest = priority_text.strip_prefix("[#")?;
-    let (priority, remaining) = rest.split_once(']')?;
-
-    if priority.is_empty()
-        || !priority
-            .chars()
-            .all(|char| char.is_ascii_alphanumeric() || char == '_' || char == '-')
-        || !remaining
-            .chars()
-            .next()
-            .is_none_or(|char| char.is_whitespace())
-    {
-        return None;
-    }
-
+    let priority = parse_priority_cookie(priority_text)?;
     let cookie_end = priority_start + priority.len() + 3;
     let remove_start = if line_text[status_end..priority_start].trim().is_empty() {
         status_end
@@ -852,16 +868,6 @@ fn validate_task_priority(priority: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn is_task_status_boundary(text: &str, state: &str) -> bool {
-    let Some(remaining) = text.strip_prefix(state) else {
-        return false;
-    };
-
-    remaining.is_empty()
-        || remaining.starts_with("[#")
-        || remaining.chars().next().is_some_and(char::is_whitespace)
-}
-
 fn leading_indent_end(line_text: &str) -> usize {
     line_text
         .bytes()
@@ -869,46 +875,8 @@ fn leading_indent_end(line_text: &str) -> usize {
         .count()
 }
 
-fn list_marker_end(line_text: &str) -> Option<usize> {
-    let trimmed_start = leading_indent_end(line_text);
-    let trimmed = &line_text[trimmed_start..];
-    let marker_end = if matches!(trimmed.as_bytes().first(), Some(b'-' | b'*' | b'+')) {
-        1
-    } else {
-        let digit_count = trimmed
-            .bytes()
-            .take_while(|byte| byte.is_ascii_digit())
-            .count();
-        if digit_count == 0 || !matches!(trimmed.as_bytes().get(digit_count), Some(b'.' | b')')) {
-            return None;
-        }
-        digit_count + 1
-    };
-
-    if !matches!(trimmed.as_bytes().get(marker_end), Some(b' ')) {
-        return None;
-    }
-
-    Some(trimmed_start + marker_end + 1)
-}
-
-fn checkbox_end(line_text: &str) -> Option<usize> {
-    for marker in ["[ ] ", "[x] ", "[X] "] {
-        if line_text.starts_with(marker) {
-            return Some(marker.len());
-        }
-    }
-
-    None
-}
-
 fn checkbox_marker_span(line_text: &str) -> Option<std::ops::Range<usize>> {
-    let marker_start = list_marker_end(line_text)?;
-    for marker in ["[ ]", "[x]", "[X]"] {
-        if line_text[marker_start..].starts_with(marker) {
-            return Some(marker_start..marker_start + marker.len());
-        }
-    }
-
-    None
+    let start = list_marker_end(line_text)?;
+    let marker = checkbox_marker(&line_text[start..])?;
+    Some(start..start + marker.len())
 }

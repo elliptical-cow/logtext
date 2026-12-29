@@ -18,7 +18,7 @@ pub struct ParsedBlock {
     pub links: Vec<WikiLink>,
     pub attributes: Vec<BlockAttribute>,
     pub children: Vec<ParsedBlock>,
-    is_protected: bool,
+    pub(crate) is_protected: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,8 +254,8 @@ struct ListItem<'a> {
     text: &'a str,
 }
 
-fn parse_list_item(line: &str) -> Option<ListItem<'_>> {
-    let indent = count_indent(line);
+pub(crate) fn list_marker_end(line: &str) -> Option<usize> {
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
     let trimmed = &line[indent..];
     let marker_end = if matches!(trimmed.as_bytes().first(), Some(b'-' | b'*' | b'+')) {
         1
@@ -278,9 +278,14 @@ fn parse_list_item(line: &str) -> Option<ListItem<'_>> {
         return None;
     }
 
+    Some(indent + marker_end + whitespace_length)
+}
+
+fn parse_list_item(line: &str) -> Option<ListItem<'_>> {
+    let end = list_marker_end(line)?;
     Some(ListItem {
-        indent,
-        text: &trimmed[marker_end + whitespace_length..],
+        indent: count_indent(line),
+        text: &line[end..],
     })
 }
 
@@ -300,7 +305,7 @@ fn parse_task_marker(text: &str, task_states: &[String]) -> TaskMarker {
     TaskMarker { status, priority }
 }
 
-fn task_status_prefix<'a>(text: &str, task_states: &'a [String]) -> Option<&'a str> {
+pub(crate) fn task_status_prefix<'a>(text: &str, task_states: &'a [String]) -> Option<&'a str> {
     task_states
         .iter()
         .filter(|state| is_task_status_boundary(text, state))
@@ -318,7 +323,7 @@ fn is_task_status_boundary(text: &str, state: &str) -> bool {
         || remaining.chars().next().is_some_and(char::is_whitespace)
 }
 
-fn parse_priority_cookie(text: &str) -> Option<String> {
+pub(crate) fn parse_priority_cookie(text: &str) -> Option<String> {
     let rest = text.strip_prefix("[#")?;
     let (priority, remaining) = rest.split_once(']')?;
 
@@ -337,9 +342,16 @@ fn parse_priority_cookie(text: &str) -> Option<String> {
     Some(priority.to_string())
 }
 
+pub(crate) fn checkbox_marker(text: &str) -> Option<&str> {
+    ["[ ]", "[x]", "[X]"]
+        .into_iter()
+        .find(|marker| text.starts_with(marker))
+}
+
 fn strip_checkbox_marker(text: &str) -> &str {
-    for marker in ["[ ] ", "[x] ", "[X] "] {
-        if let Some(rest) = text.strip_prefix(marker) {
+    if let Some(marker) = checkbox_marker(text) {
+        let rest = &text[marker.len()..];
+        if rest.starts_with(char::is_whitespace) {
             return rest.trim_start();
         }
     }

@@ -1685,6 +1685,43 @@ mod tests {
     }
 
     #[test]
+    fn protected_examples_reject_all_task_and_checkbox_writes() {
+        let root = temp_workspace();
+        let path = root.join("Inbox.md");
+        let mut workspace = test_workspace_state(
+            root.clone(),
+            PageIndex::from_paths(vec!["Inbox.md".to_string()]),
+        );
+        for delimiter in ["```", "$$"] {
+            let source = format!("{delimiter}\n- [ ] TODO Example\n{delimiter}\n");
+            fs::write(&path, &source).unwrap();
+            workspace.index_page_content("Inbox.md".into(), source.clone());
+            assert!(update_task_status_in_workspace(
+                &mut workspace,
+                "Inbox.md",
+                2,
+                "TODO",
+                "DONE",
+                STATUS_CHANGED_AT
+            )
+            .is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), source);
+            assert!(update_task_priority_in_workspace(
+                &mut workspace,
+                "Inbox.md",
+                2,
+                Some("A".into())
+            )
+            .is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), source);
+            assert!(toggle_checkbox_in_workspace(&mut workspace, "Inbox.md", 2).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), source);
+            assert_eq!(workspace.contents.get("Inbox.md"), Some(source.as_str()));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn update_task_priority_sets_replaces_and_removes_cookie() {
         let root = temp_workspace();
         fs::write(

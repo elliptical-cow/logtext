@@ -161,6 +161,20 @@
     ],
     "taskLines": [
       {
+        "name": "tabs and an attached priority",
+        "source": "-\tTODO[#A] Überprüfung",
+        "taskStates": null,
+        "status": "TODO",
+        "priority": "A"
+      },
+      {
+        "name": "multiple spaces before a checkbox",
+        "source": "-  [ ] BLOCKED [#B] Rückfrage",
+        "taskStates": ["TODO", "BLOCKED", "DONE"],
+        "status": "BLOCKED",
+        "priority": "B"
+      },
+      {
         "name": "plain todo line",
         "source": "TODO Prepare kickoff",
         "taskStates": null,
@@ -306,6 +320,24 @@
       }
     ],
     "taskStatusChanges": [
+      {
+        "name": "tab after marker preserves original offsets and CRLF",
+        "source": "-\tTODO[#A] Überprüfung\r\n",
+        "line": 1,
+        "currentStatus": "TODO",
+        "nextStatus": "DONE",
+        "changedAt": "2026-09-16T12:32:18Z",
+        "expected": "-\tDONE[#A] Überprüfung\r\n  - status-changed-at:: 2026-09-16T12:32:18Z\r\n"
+      },
+      {
+        "name": "extra spaces before checkbox",
+        "source": "-  [ ] TODO [#B] Aufgabe",
+        "line": 1,
+        "currentStatus": "TODO",
+        "nextStatus": "DONE",
+        "changedAt": "2026-09-16T12:32:18Z",
+        "expected": "-  [ ] DONE [#B] Aufgabe\n   - status-changed-at:: 2026-09-16T12:32:18Z"
+      },
       {
         "name": "loose task becomes a list block",
         "source": "TODO Loose item",
