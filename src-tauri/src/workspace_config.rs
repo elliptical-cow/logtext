@@ -192,7 +192,8 @@ impl Default for WorkspaceConfig {
 }
 
 pub fn load_or_create_workspace_config(root: &Path) -> Result<WorkspaceConfig, String> {
-    let path = root.join(".config");
+    let path = crate::workspace::paths::workspace_write_path(root, ".config")
+        .ok_or("Invalid workspace .config path")?;
 
     if !path.exists() {
         let config = WorkspaceConfig::default();
@@ -250,7 +251,9 @@ pub fn load_or_create_workspace_config(root: &Path) -> Result<WorkspaceConfig, S
 }
 
 pub fn save_workspace_config(root: &Path, config: &WorkspaceConfig) -> Result<(), String> {
-    write_workspace_config(&root.join(".config"), config)
+    let path = crate::workspace::paths::workspace_write_path(root, ".config")
+        .ok_or("Invalid workspace .config path")?;
+    write_workspace_config(&path, config)
 }
 
 pub fn apply_workspace_preferences(

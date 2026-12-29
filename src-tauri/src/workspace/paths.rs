@@ -26,8 +26,34 @@ pub fn folder_path_from_target(target: &str) -> Option<String> {
 }
 
 pub fn resolve_workspace_relative_path(root: &Path, relative_path: &str) -> Option<PathBuf> {
-    let normalized = normalize_relative_file_path(relative_path)?;
+    let normalized = normalize_relative_page_path(relative_path)?;
     Some(root.join(normalized))
+}
+
+pub(crate) fn workspace_write_path(root: &Path, relative_path: &str) -> Option<PathBuf> {
+    let path = resolve_workspace_relative_path(root, relative_path)?;
+    let mut current = root.to_path_buf();
+    for component in path.strip_prefix(root).ok()?.components() {
+        current.push(component);
+        match std::fs::symlink_metadata(&current) {
+            Ok(metadata) if is_link_like(&metadata) => return None,
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+            Err(_) => return None,
+        }
+    }
+    Some(path)
+}
+
+pub(crate) fn is_link_like(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    metadata.is_symlink()
 }
 
 fn normalize_relative_page_key(value: &str) -> Option<String> {
@@ -39,36 +65,6 @@ pub(crate) fn case_insensitive_key(value: &str) -> String {
 }
 
 fn normalize_relative_page_path(value: &str) -> Option<String> {
-    let trimmed = value.trim();
-
-    if trimmed.is_empty() || trimmed.starts_with('/') {
-        return None;
-    }
-
-    let path = Path::new(trimmed);
-    let mut segments = Vec::new();
-
-    for component in path.components() {
-        match component {
-            Component::Normal(segment) => {
-                let segment = segment.to_string_lossy();
-                if segment.is_empty() {
-                    return None;
-                }
-                segments.push(segment.to_string());
-            }
-            _ => return None,
-        }
-    }
-
-    if segments.is_empty() {
-        None
-    } else {
-        Some(segments.join("/"))
-    }
-}
-
-fn normalize_relative_file_path(value: &str) -> Option<String> {
     let trimmed = value.trim();
 
     if trimmed.is_empty() || trimmed.starts_with('/') {

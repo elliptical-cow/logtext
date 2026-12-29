@@ -9,7 +9,7 @@ use std::fs;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
-use crate::workspace::paths::case_insensitive_key;
+use crate::workspace::paths::{case_insensitive_key, is_link_like};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceScan {
@@ -96,7 +96,9 @@ fn scan_dir(
 }
 
 fn should_skip(entry: &fs::DirEntry) -> Result<bool, String> {
-    if is_link_like(entry)? {
+    let metadata = fs::symlink_metadata(entry.path())
+        .map_err(|error| format!("Failed to inspect '{}': {error}", entry.path().display()))?;
+    if is_link_like(&metadata) {
         return Ok(true);
     }
 
@@ -104,38 +106,6 @@ fn should_skip(entry: &fs::DirEntry) -> Result<bool, String> {
     Ok(name == OsStr::new(".git")
         || name == OsStr::new("node_modules")
         || name == OsStr::new("target"))
-}
-
-fn is_link_like(entry: &fs::DirEntry) -> Result<bool, String> {
-    let file_type = entry.file_type().map_err(|error| {
-        format!(
-            "Failed to read file type '{}': {error}",
-            entry.path().display()
-        )
-    })?;
-
-    if file_type.is_symlink() {
-        return Ok(true);
-    }
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-
-        // Directory junctions are reparse points but are not always reported as symlinks.
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        let metadata = fs::symlink_metadata(entry.path()).map_err(|error| {
-            format!(
-                "Failed to read file metadata '{}': {error}",
-                entry.path().display()
-            )
-        })?;
-
-        return Ok(metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0);
-    }
-
-    #[cfg(not(windows))]
-    Ok(false)
 }
 
 fn is_markdown_file(path: &Path) -> bool {

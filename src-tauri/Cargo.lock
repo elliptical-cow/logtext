@@ -1855,6 +1855,7 @@ version = "0.9.1"
 dependencies = [
  "notify",
  "percent-encoding",
+ "rustix",
  "serde",
  "serde_json",
  "tauri",
@@ -1862,6 +1863,7 @@ dependencies = [
  "tauri-plugin-clipboard-manager",
  "tauri-plugin-dialog",
  "trash",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

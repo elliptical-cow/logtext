@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use crate::app_state::WorkspaceState;
 use crate::dto::{PageContentDto, SavePageResultDto};
 use crate::index::page_index::markdown_with_default_h1;
-use crate::workspace::paths::resolve_workspace_relative_path;
+use crate::workspace::paths::workspace_write_path;
 use crate::workspace::scanner::file_modified_at_millis;
 
 pub fn content_hash(content: &str) -> String {
@@ -32,7 +32,7 @@ pub(crate) fn open_page_in_workspace(
     path: String,
     read_only: bool,
 ) -> Result<PageContentDto, String> {
-    let absolute_path = resolve_workspace_relative_path(&workspace.root, &path)
+    let absolute_path = workspace_write_path(&workspace.root, &path)
         .ok_or_else(|| "Invalid page path".to_string())?;
     if !absolute_path.is_file() {
         return Err("Page does not exist".to_string());
@@ -106,7 +106,7 @@ pub fn save_page_in_workspace(
         .pages
         .resolve_path(path)?
         .ok_or_else(|| "Page is not indexed".to_string())?;
-    let absolute_path = resolve_workspace_relative_path(&workspace.root, &resolved_path)
+    let absolute_path = workspace_write_path(&workspace.root, &resolved_path)
         .ok_or_else(|| "Invalid page path".to_string())?;
 
     let result = save_page_to_disk(

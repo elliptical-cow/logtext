@@ -14,7 +14,7 @@ use crate::dto::{
 use crate::index::page_index::Page;
 use crate::parser::blocks::{parse_blocks_with_task_states, BlockAttribute, ParsedBlock};
 use crate::parser::wiki_links::{parse_wiki_links, WikiLink};
-use crate::workspace::paths::resolve_workspace_relative_path;
+use crate::workspace::paths::workspace_write_path;
 
 pub fn search_pages_in_workspace(
     workspace: &WorkspaceState,
@@ -219,7 +219,7 @@ fn set_task_status_in_workspace(
         .get_by_path(&resolved_path)
         .cloned()
         .ok_or_else(|| "Page is not indexed".to_string())?;
-    let absolute_path = resolve_workspace_relative_path(&workspace.root, &resolved_path)
+    let absolute_path = workspace_write_path(&workspace.root, &resolved_path)
         .ok_or_else(|| format!("Invalid page path '{resolved_path}'"))?;
     let content = fs::read_to_string(&absolute_path)
         .map_err(|error| format!("Failed to read page '{}': {error}", resolved_path))?;
@@ -481,7 +481,7 @@ pub(crate) fn update_task_priority_in_workspace(
         .get_by_path(&resolved_path)
         .cloned()
         .ok_or_else(|| "Page is not indexed".to_string())?;
-    let absolute_path = resolve_workspace_relative_path(&workspace.root, &resolved_path)
+    let absolute_path = workspace_write_path(&workspace.root, &resolved_path)
         .ok_or_else(|| format!("Invalid page path '{resolved_path}'"))?;
     let content = fs::read_to_string(&absolute_path)
         .map_err(|error| format!("Failed to read page '{}': {error}", resolved_path))?;
@@ -544,7 +544,7 @@ pub(crate) fn toggle_checkbox_in_workspace(
         .pages
         .resolve_path(path)?
         .ok_or_else(|| "Page is not indexed".to_string())?;
-    let absolute_path = resolve_workspace_relative_path(&workspace.root, &resolved_path)
+    let absolute_path = workspace_write_path(&workspace.root, &resolved_path)
         .ok_or_else(|| format!("Invalid page path '{resolved_path}'"))?;
     let content = fs::read_to_string(&absolute_path)
         .map_err(|error| format!("Failed to read page '{}': {error}", resolved_path))?;

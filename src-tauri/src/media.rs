@@ -143,9 +143,11 @@ fn read_workspace_image(
 }
 
 fn safe_media_directory(workspace: &WorkspaceState) -> Result<PathBuf, String> {
-    let directory =
-        resolve_workspace_relative_path(&workspace.root, &workspace.config.media_folder)
-            .ok_or_else(|| "Invalid configured media folder".to_string())?;
+    let directory = crate::workspace::paths::workspace_write_path(
+        &workspace.root,
+        &workspace.config.media_folder,
+    )
+    .ok_or_else(|| "Invalid configured media folder".to_string())?;
     fs::create_dir_all(&directory).map_err(|error| {
         format!(
             "Failed to create media folder '{}': {error}",

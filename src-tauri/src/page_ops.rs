@@ -5,7 +5,8 @@
 //! multi-file operation cannot finish cleanly.
 
 use std::fs;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use crate::app_error::{AppError, AppResult};
 use crate::app_state::WorkspaceState;
@@ -18,7 +19,7 @@ use crate::index::page_index::{default_h1_for_path, Page, PageIndex};
 use crate::parser::wiki_links::rewrite_wiki_link_targets;
 use crate::workspace::paths::{
     case_insensitive_key, folder_path_from_target, markdown_path_from_page_target,
-    page_key_from_link_target, page_key_from_relative_path, resolve_workspace_relative_path,
+    page_key_from_link_target, page_key_from_relative_path, workspace_write_path,
 };
 use crate::workspace::scanner::scan_workspace_excluding;
 use crate::workspace_index::reindex_workspace;
@@ -48,7 +49,7 @@ pub(crate) fn create_page_in_workspace(
         ));
     }
 
-    let absolute_path = resolve_workspace_relative_path(&workspace.root, &markdown_path)
+    let absolute_path = workspace_write_path(&workspace.root, &markdown_path)
         .ok_or_else(|| invalid_page_path(&path))?;
 
     if absolute_path.exists() {
@@ -70,12 +71,21 @@ pub(crate) fn create_page_in_workspace(
     }
 
     let content = default_page_content(&markdown_path);
-    fs::write(&absolute_path, &content).map_err(|error| {
-        AppError::io(
-            "The page could not be created. Check the folder permissions and try again.",
-            format!("Failed to create page '{}': {error}", markdown_path),
-        )
+    let mut file = fs::File::create_new(&absolute_path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            return AppError::already_exists("A page with this path already exists.");
+        }
+        AppError::io("Could not create the page.", error.to_string())
     })?;
+    if let Err(error) = file.write_all(content.as_bytes()) {
+        drop(file);
+        let cleanup = fs::remove_file(&absolute_path);
+        return Err(AppError::io(
+            "The page could not be created. Check the folder permissions and try again.",
+            format!("Failed to create page '{markdown_path}': {error}. Cleanup: {cleanup:?}"),
+        ));
+    }
+    drop(file);
 
     let page = workspace
         .index_page_content(markdown_path.clone(), content)
@@ -102,7 +112,7 @@ pub(crate) fn create_folder_in_workspace(
     let folder_path = folder_path_from_target(&path).ok_or_else(|| invalid_folder_path(&path))?;
     ensure_valid_journal_folder_target(workspace, &folder_path)?;
     ensure_folder_outside_media_folder(workspace, &folder_path)?;
-    let absolute_path = resolve_workspace_relative_path(&workspace.root, &folder_path)
+    let absolute_path = workspace_write_path(&workspace.root, &folder_path)
         .ok_or_else(|| invalid_folder_path(&path))?;
 
     if absolute_path.exists() {
@@ -146,7 +156,7 @@ pub(crate) fn delete_page_in_workspace(
         .resolve_path(&path)
         .map_err(|detail| ambiguous_page_path(&path, detail))?
         .ok_or_else(|| page_not_found(&path))?;
-    let absolute_path = resolve_workspace_relative_path(&workspace.root, &resolved_path)
+    let absolute_path = workspace_write_path(&workspace.root, &resolved_path)
         .ok_or_else(|| invalid_page_path(&path))?;
 
     if !absolute_path.is_file() {
@@ -177,8 +187,8 @@ pub(crate) fn delete_folder_in_workspace(
 ) -> AppResult<DeleteFolderResultDto> {
     let folder = normalize_folder_path(&path)?;
     ensure_folder_does_not_control_media(workspace, &folder)?;
-    let absolute_path = resolve_workspace_relative_path(&workspace.root, &folder)
-        .ok_or_else(|| invalid_folder_path(&path))?;
+    let absolute_path =
+        workspace_write_path(&workspace.root, &folder).ok_or_else(|| invalid_folder_path(&path))?;
 
     if !absolute_path.is_dir() {
         return Err(folder_not_found(&folder));
@@ -262,9 +272,9 @@ pub(crate) fn move_page_in_workspace(
         .ok_or_else(|| invalid_page_path(&resolved_path))?;
     ensure_page_target_available(&workspace.pages, &target_path, Some(&resolved_path))?;
 
-    let source_absolute_path = resolve_workspace_relative_path(&workspace.root, &resolved_path)
+    let source_absolute_path = workspace_write_path(&workspace.root, &resolved_path)
         .ok_or_else(|| invalid_page_path(&resolved_path))?;
-    let target_absolute_path = resolve_workspace_relative_path(&workspace.root, &target_path)
+    let target_absolute_path = workspace_write_path(&workspace.root, &target_path)
         .ok_or_else(|| invalid_page_path(&target_path))?;
 
     if !source_absolute_path.is_file() {
@@ -289,7 +299,7 @@ pub(crate) fn move_page_in_workspace(
         })?;
     }
 
-    fs::rename(&source_absolute_path, &target_absolute_path).map_err(|error| {
+    rename_without_overwrite(&source_absolute_path, &target_absolute_path).map_err(|error| {
         AppError::io(
             "The page could not be moved. Check the source and target folder permissions and try again.",
             format!("Failed to move page '{resolved_path}' to '{target_path}': {error}"),
@@ -386,9 +396,9 @@ pub(crate) fn rename_page_in_workspace(
         .ok_or_else(|| invalid_page_path(&resolved_path))?;
     ensure_page_target_available(&workspace.pages, &target_path, Some(&resolved_path))?;
 
-    let source_absolute_path = resolve_workspace_relative_path(&workspace.root, &resolved_path)
+    let source_absolute_path = workspace_write_path(&workspace.root, &resolved_path)
         .ok_or_else(|| invalid_page_path(&resolved_path))?;
-    let target_absolute_path = resolve_workspace_relative_path(&workspace.root, &target_path)
+    let target_absolute_path = workspace_write_path(&workspace.root, &target_path)
         .ok_or_else(|| invalid_page_path(&target_path))?;
 
     if !source_absolute_path.is_file() {
@@ -401,7 +411,7 @@ pub(crate) fn rename_page_in_workspace(
             format!("Failed to read page '{}': {error}", resolved_path),
         )
     })?;
-    fs::rename(&source_absolute_path, &target_absolute_path).map_err(|error| {
+    rename_without_overwrite(&source_absolute_path, &target_absolute_path).map_err(|error| {
         AppError::io(
             "The page could not be renamed. Check the folder permissions and try again.",
             format!("Failed to rename page '{resolved_path}' to '{target_path}': {error}"),
@@ -487,9 +497,9 @@ fn move_folder_to_path(
         target_rewrites.push((page.key.clone(), new_page_path));
     }
 
-    let old_absolute_path = resolve_workspace_relative_path(&workspace.root, &old_folder)
+    let old_absolute_path = workspace_write_path(&workspace.root, &old_folder)
         .ok_or_else(|| invalid_folder_path(&old_folder))?;
-    let new_absolute_path = resolve_workspace_relative_path(&workspace.root, &new_folder)
+    let new_absolute_path = workspace_write_path(&workspace.root, &new_folder)
         .ok_or_else(|| invalid_folder_path(&new_folder))?;
 
     if !old_absolute_path.is_dir() {
@@ -514,7 +524,7 @@ fn move_folder_to_path(
         })?;
     }
 
-    fs::rename(&old_absolute_path, &new_absolute_path).map_err(|error| {
+    rename_without_overwrite(&old_absolute_path, &new_absolute_path).map_err(|error| {
         AppError::io(
             "The folder could not be moved. Check the source and target folder permissions and try again.",
             format!("Failed to move folder '{old_folder}' to '{new_folder}': {error}"),
@@ -533,6 +543,31 @@ fn move_folder_to_path(
         renamed_page_count: target_rewrites.len(),
         updated_link_count,
     })
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn rename_without_overwrite(source: &Path, target: &Path) -> std::io::Result<()> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    renameat_with(CWD, source, CWD, target, RenameFlags::NOREPLACE).map_err(Into::into)
+}
+
+#[cfg(windows)]
+fn rename_without_overwrite(source: &Path, target: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileW;
+
+    let source: Vec<u16> = source.as_os_str().encode_wide().chain([0]).collect();
+    let target: Vec<u16> = target.as_os_str().encode_wide().chain([0]).collect();
+    // Both buffers are terminated and live for the duration of the call.
+    if unsafe { MoveFileW(source.as_ptr(), target.as_ptr()) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn rename_without_overwrite(_source: &Path, _target: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
 }
 
 fn refresh_workspace_folders(workspace: &mut WorkspaceState) -> AppResult<()> {
@@ -605,7 +640,7 @@ fn collect_link_rewrite_plan(
     let mut rewrite_plan = Vec::new();
 
     for page in workspace.pages.pages() {
-        let absolute_path = resolve_workspace_relative_path(&workspace.root, &page.path)
+        let absolute_path = workspace_write_path(&workspace.root, &page.path)
             .ok_or_else(|| invalid_page_path(&page.path))?;
         let content = fs::read_to_string(&absolute_path).map_err(|error| {
             AppError::io(
@@ -1356,6 +1391,60 @@ mod tests {
         );
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn refuses_targets_created_after_indexing() {
+        let root = temp_workspace();
+        fs::write(root.join("a.md"), "# A").unwrap();
+        fs::write(root.join("source.md"), "[[a]]").unwrap();
+        fs::create_dir(root.join("archive")).unwrap();
+        let mut workspace = WorkspaceState {
+            root: root.clone(),
+            config: WorkspaceConfig::default(),
+            folders: Vec::new(),
+            pages: PageIndex::default(),
+            backlinks: BacklinkIndex::default(),
+            contents: ContentSnapshot::default(),
+        };
+        reindex_workspace(&mut workspace).unwrap();
+        fs::write(root.join("b.md"), "# B").unwrap();
+        fs::write(root.join("archive/a.md"), "# External").unwrap();
+        let rename = rename_page_in_workspace(&mut workspace, "a.md".into(), "b".into());
+        let moved = move_page_in_workspace(&mut workspace, "a.md".into(), "archive".into());
+        assert!(rename.is_err() && moved.is_err());
+        assert_eq!(fs::read_to_string(root.join("a.md")).unwrap(), "# A");
+        assert_eq!(fs::read_to_string(root.join("b.md")).unwrap(), "# B");
+        assert_eq!(
+            fs::read_to_string(root.join("archive/a.md")).unwrap(),
+            "# External"
+        );
+        assert_eq!(fs::read_to_string(root.join("source.md")).unwrap(), "[[a]]");
+        assert!(workspace.pages.get_by_path("a.md").is_some());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_linked_parents_and_dangling_targets_before_creation() {
+        let root = temp_workspace();
+        let external = temp_workspace();
+        std::os::unix::fs::symlink(&external, root.join("linked")).unwrap();
+        std::os::unix::fs::symlink(external.join("outside.md"), root.join("dangling.md")).unwrap();
+        let mut workspace = WorkspaceState {
+            root: root.clone(),
+            config: WorkspaceConfig::default(),
+            folders: Vec::new(),
+            pages: PageIndex::default(),
+            backlinks: BacklinkIndex::default(),
+            contents: ContentSnapshot::default(),
+        };
+        assert!(create_page_in_workspace(&mut workspace, "linked/sub/page".into()).is_err());
+        assert!(create_folder_in_workspace(&mut workspace, "linked/sub".into()).is_err());
+        assert!(create_page_in_workspace(&mut workspace, "dangling".into()).is_err());
+        assert!(fs::read_dir(&external).unwrap().next().is_none());
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(external).unwrap();
     }
 
     #[test]
