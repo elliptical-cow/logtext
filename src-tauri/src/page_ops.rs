@@ -692,11 +692,9 @@ fn collect_link_rewrite_plan(
                 format!("Failed to read page '{}': {error}", page.path),
             )
         })?;
-        let (rewritten, replacements) = rewrite_wiki_link_targets(
-            &content,
-            |target| replacement_target_for_link(target, target_rewrites).is_some(),
-            |target| replacement_target_for_link(target, target_rewrites),
-        );
+        let (rewritten, replacements) = rewrite_wiki_link_targets(&content, |target| {
+            replacement_target_for_link(target, target_rewrites)
+        });
 
         if replacements == 0 {
             continue;

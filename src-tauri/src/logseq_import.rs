@@ -494,11 +494,9 @@ fn convert_page_contents(plan: &mut ImportPlan) -> Result<(), String> {
             }
         }
 
-        let (with_links, link_count) = rewrite_wiki_link_targets(
-            &original,
-            |target| link_target_replacement(&plan.link_targets, target).is_some(),
-            |target| link_target_replacement(&plan.link_targets, target),
-        );
+        let (with_links, link_count) = rewrite_wiki_link_targets(&original, |target| {
+            link_target_replacement(&plan.link_targets, target)
+        });
         let (with_assets, asset_count) = rewrite_asset_links(&with_links);
         let heading = match page.kind {
             PageKind::Page => page.logical_target.as_str(),
@@ -581,10 +579,9 @@ fn link_target_replacement(
     targets: &HashMap<String, Option<String>>,
     target: &str,
 ) -> Option<String> {
-    let destination = targets
-        .get(&normalized_link_key(target))
-        .and_then(Clone::clone)?;
-    (normalized_link_key(target) != normalized_link_key(&destination)).then_some(destination)
+    let key = normalized_link_key(target);
+    let destination = targets.get(&key)?.as_ref()?;
+    (key != normalized_link_key(destination)).then(|| destination.clone())
 }
 
 fn collect_unsupported_syntax(markdown: &str, unsupported: &mut UnsupportedLogseqSyntax) {

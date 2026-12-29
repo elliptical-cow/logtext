@@ -12,8 +12,7 @@ pub fn page_key_from_link_target(target: &str) -> Option<String> {
 }
 
 pub fn page_key_from_relative_path(path: &str) -> Option<String> {
-    let without_extension = path.strip_suffix(".md").unwrap_or(path);
-    normalize_relative_page_key(without_extension)
+    page_key_from_link_target(path)
 }
 
 pub fn markdown_path_from_page_target(target: &str) -> Option<String> {

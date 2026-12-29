@@ -40,7 +40,6 @@ pub fn parse_wiki_links(text: &str) -> Vec<WikiLink> {
 
 pub fn rewrite_wiki_link_targets(
     text: &str,
-    target_matches: impl Fn(&str) -> bool,
     replacement_target: impl Fn(&str) -> Option<String>,
 ) -> (String, usize) {
     let mut rewritten = String::with_capacity(text.len());
@@ -51,34 +50,24 @@ pub fn rewrite_wiki_link_targets(
         let content = &text[link_range.content_start..link_range.close];
         rewritten.push_str(&text[search_start..link_range.open]);
 
-        if let Some((target, alias)) = split_link_content(content, link_range.syntax) {
-            if target_matches(target) {
-                if let Some(replacement_target) = replacement_target(target) {
-                    if link_range.syntax == WikiLinkSyntax::Compact
-                        && is_valid_compact_target(&replacement_target)
-                    {
-                        rewritten.push('#');
-                        rewritten.push_str(&replacement_target);
-                    } else {
-                        let (open_delimiter, close_delimiter) = match link_range.syntax {
-                            WikiLinkSyntax::Square => ("[[", "]]"),
-                            WikiLinkSyntax::Compact => ("[[", "]]"),
-                        };
-                        rewritten.push_str(open_delimiter);
-                        rewritten.push_str(&replacement_target);
-                        if let Some(alias) = alias {
-                            rewritten.push('|');
-                            rewritten.push_str(alias);
-                        }
-                        rewritten.push_str(close_delimiter);
-                    }
-                    replacements += 1;
-                } else {
-                    rewritten.push_str(&text[link_range.open..link_range.end]);
-                }
+        let replacement = split_link_content(content, link_range.syntax)
+            .and_then(|(target, alias)| replacement_target(target).map(|value| (value, alias)));
+        if let Some((replacement_target, alias)) = replacement {
+            if link_range.syntax == WikiLinkSyntax::Compact
+                && is_valid_compact_target(&replacement_target)
+            {
+                rewritten.push('#');
+                rewritten.push_str(&replacement_target);
             } else {
-                rewritten.push_str(&text[link_range.open..link_range.end]);
+                rewritten.push_str("[[");
+                rewritten.push_str(&replacement_target);
+                if let Some(alias) = alias {
+                    rewritten.push('|');
+                    rewritten.push_str(alias);
+                }
+                rewritten.push_str("]]");
             }
+            replacements += 1;
         } else {
             rewritten.push_str(&text[link_range.open..link_range.end]);
         }
@@ -622,8 +611,10 @@ mod tests {
     fn rewrites_matching_targets_and_preserves_aliases() {
         let (rewritten, replacements) = rewrite_wiki_link_targets(
             "See [[Projects/Alpha]] and [[Projects/Alpha.md| Alpha ]]",
-            |target| target.eq_ignore_ascii_case("projects/alpha") || target == "Projects/Alpha.md",
-            |_| Some("archive/Alpha".to_string()),
+            |target| {
+                (target == "Projects/Alpha" || target == "Projects/Alpha.md")
+                    .then(|| "archive/Alpha".to_string())
+            },
         );
 
         assert_eq!(
@@ -635,11 +626,11 @@ mod tests {
 
     #[test]
     fn leaves_round_delimited_text_unchanged_when_rewriting_links() {
-        let (rewritten, replacements) = rewrite_wiki_link_targets(
-            "See ((Projects/Alpha)) and [[Projects/Alpha]]",
-            |target| target == "Projects/Alpha",
-            |_| Some("archive/Alpha".to_string()),
-        );
+        let (rewritten, replacements) =
+            rewrite_wiki_link_targets("See ((Projects/Alpha)) and [[Projects/Alpha]]", |target| {
+                (target == "Projects/Alpha" || target == "Projects/Alpha.md")
+                    .then(|| "archive/Alpha".to_string())
+            });
 
         assert_eq!(rewritten, "See ((Projects/Alpha)) and [[archive/Alpha]]");
         assert_eq!(replacements, 1);
@@ -647,15 +638,12 @@ mod tests {
 
     #[test]
     fn rewrites_compact_links_and_falls_back_for_targets_with_spaces() {
-        let (rewritten, replacements) = rewrite_wiki_link_targets(
-            "See #Projects/Alpha and #Beta",
-            |target| target == "Projects/Alpha" || target == "Beta",
-            |target| match target {
+        let (rewritten, replacements) =
+            rewrite_wiki_link_targets("See #Projects/Alpha and #Beta", |target| match target {
                 "Projects/Alpha" => Some("Archive/Alpha".to_string()),
                 "Beta" => Some("New Beta".to_string()),
                 _ => None,
-            },
-        );
+            });
 
         assert_eq!(rewritten, "See #Archive/Alpha and [[New Beta]]");
         assert_eq!(replacements, 2);
@@ -663,11 +651,10 @@ mod tests {
 
     #[test]
     fn keeps_non_matching_and_invalid_links_unchanged() {
-        let (rewritten, replacements) = rewrite_wiki_link_targets(
-            "[[Beta]] [[../Alpha]] [[Alpha]]",
-            |target| target == "Alpha",
-            |_| Some("Archive/Alpha".to_string()),
-        );
+        let (rewritten, replacements) =
+            rewrite_wiki_link_targets("[[Beta]] [[../Alpha]] [[Alpha]]", |target| {
+                (target == "Alpha").then(|| "Archive/Alpha".to_string())
+            });
 
         assert_eq!(rewritten, "[[Beta]] [[../Alpha]] [[Archive/Alpha]]");
         assert_eq!(replacements, 1);
