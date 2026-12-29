@@ -28,7 +28,7 @@ fn link_count(file: &File) -> io::Result<u64> {
     }
 }
 
-fn writable_file(path: &Path) -> io::Result<File> {
+pub(crate) fn writable_file(path: &Path) -> io::Result<File> {
     let metadata = fs::symlink_metadata(path)?;
     if is_link_like(&metadata) || !metadata.is_file() || metadata.permissions().readonly() {
         return Err(io::Error::new(

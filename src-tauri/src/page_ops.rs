@@ -288,6 +288,13 @@ pub(crate) fn move_page_in_workspace(
             format!("Failed to read page '{}': {error}", resolved_path),
         )
     })?;
+    check_writable(&source_absolute_path, &resolved_path)?;
+    let plan = prepare_link_rewrites(
+        workspace,
+        &[(source_key, target_path.clone())],
+        &resolved_path,
+        &target_path,
+    )?;
     if let Some(parent) = target_absolute_path.parent() {
         fs::create_dir_all(parent).map_err(|error| {
             AppError::io(
@@ -316,9 +323,7 @@ pub(crate) fn move_page_in_workspace(
                 format!("Failed to index moved page '{target_path}'"),
             )
         })?;
-    let page_path = page.path.clone();
-    let updated_link_count =
-        rewrite_links_to_targets_with_recovery(workspace, &[(source_key, page_path)])?;
+    let updated_link_count = rewrite_links_to_targets_with_recovery(workspace, plan)?;
     refresh_workspace_folders(workspace)?;
 
     Ok(MovePageResultDto {
@@ -412,6 +417,13 @@ pub(crate) fn rename_page_in_workspace(
             format!("Failed to read page '{}': {error}", resolved_path),
         )
     })?;
+    check_writable(&source_absolute_path, &resolved_path)?;
+    let plan = prepare_link_rewrites(
+        workspace,
+        &[(source_key, target_path.clone())],
+        &resolved_path,
+        &target_path,
+    )?;
     rename_without_overwrite(&source_absolute_path, &target_absolute_path).map_err(|error| {
         AppError::io(
             "The page could not be renamed. Check the folder permissions and try again.",
@@ -428,9 +440,7 @@ pub(crate) fn rename_page_in_workspace(
                 format!("Failed to index renamed page '{target_path}'"),
             )
         })?;
-    let page_path = page.path.clone();
-    let updated_link_count =
-        rewrite_links_to_targets_with_recovery(workspace, &[(source_key, page_path)])?;
+    let updated_link_count = rewrite_links_to_targets_with_recovery(workspace, plan)?;
     refresh_workspace_folders(workspace)?;
 
     Ok(RenamePageResultDto {
@@ -513,6 +523,12 @@ fn move_folder_to_path(
             "A folder already exists at the target path. Choose a different destination.",
         ));
     }
+    for page in &pages_to_rename {
+        let path = workspace_write_path(&workspace.root, &page.path)
+            .ok_or_else(|| invalid_page_path(&page.path))?;
+        check_writable(&path, &page.path)?;
+    }
+    let plan = prepare_link_rewrites(workspace, &target_rewrites, &old_folder, &new_folder)?;
     if let Some(parent) = new_absolute_path.parent() {
         fs::create_dir_all(parent).map_err(|error| {
             AppError::io(
@@ -533,7 +549,7 @@ fn move_folder_to_path(
     })?;
 
     reindex_after_file_operation(workspace)?;
-    let updated_link_count = rewrite_links_to_targets_with_recovery(workspace, &target_rewrites)?;
+    let updated_link_count = rewrite_links_to_targets_with_recovery(workspace, plan)?;
 
     Ok(RenameFolderResultDto {
         old_path: old_folder,
@@ -586,13 +602,40 @@ fn refresh_workspace_folders(workspace: &mut WorkspaceState) -> AppResult<()> {
     Ok(())
 }
 
+fn check_writable(path: &Path, relative_path: &str) -> AppResult<()> {
+    crate::atomic_write::writable_file(path).map_err(|error| {
+        AppError::io(
+            format!("The file operation was blocked. '{relative_path}' cannot be updated. {error}"),
+            format!("Cannot update '{relative_path}': {error}"),
+        )
+    })?;
+    Ok(())
+}
+
+fn prepare_link_rewrites(
+    workspace: &WorkspaceState,
+    targets: &[(String, String)],
+    old_path: &str,
+    new_path: &str,
+) -> AppResult<Vec<LinkRewrite>> {
+    let mut plan = collect_link_rewrite_plan(workspace, targets)?;
+    for rewrite in &mut plan {
+        check_writable(&rewrite.absolute_path, &rewrite.page_path)?;
+        if let Some(suffix) = rewrite.page_path.strip_prefix(old_path) {
+            if suffix.is_empty() || suffix.starts_with('/') {
+                rewrite.page_path = format!("{new_path}{suffix}");
+                rewrite.absolute_path = workspace_write_path(&workspace.root, &rewrite.page_path)
+                    .ok_or_else(|| invalid_page_path(&rewrite.page_path))?;
+            }
+        }
+    }
+    Ok(plan)
+}
+
 fn rewrite_links_to_targets(
     workspace: &mut WorkspaceState,
-    target_rewrites: &[(String, String)],
+    rewrite_plan: Vec<LinkRewrite>,
 ) -> AppResult<usize> {
-    // Build the complete plan before the first write. A read/parse failure then
-    // cannot leave an otherwise avoidable half-rewritten workspace.
-    let rewrite_plan = collect_link_rewrite_plan(workspace, target_rewrites)?;
     let updated_link_count = rewrite_plan
         .iter()
         .map(|rewrite| rewrite.replacements)
@@ -613,9 +656,9 @@ fn rewrite_links_to_targets(
 
 fn rewrite_links_to_targets_with_recovery(
     workspace: &mut WorkspaceState,
-    target_rewrites: &[(String, String)],
+    plan: Vec<LinkRewrite>,
 ) -> AppResult<usize> {
-    rewrite_links_to_targets(workspace, target_rewrites).map_err(|error| {
+    rewrite_links_to_targets(workspace, plan).map_err(|error| {
         // Writes cannot be made transactional across independent Markdown
         // files, so restore derived state from disk after a partial failure.
         let original_detail = error.detail.unwrap_or(error.message);
@@ -1072,10 +1115,12 @@ mod tests {
             contents: ContentSnapshot::default(),
         };
 
-        let result = rewrite_links_to_targets_with_recovery(
-            &mut workspace,
+        let plan = collect_link_rewrite_plan(
+            &workspace,
             &[("alpha".to_string(), "archive/Alpha.md".to_string())],
-        );
+        )
+        .unwrap();
+        let result = rewrite_links_to_targets_with_recovery(&mut workspace, plan);
 
         fs::set_permissions(&source_path, fs::Permissions::from_mode(0o644)).unwrap();
 
@@ -1118,10 +1163,12 @@ mod tests {
         reindex_workspace(&mut workspace).unwrap();
         fs::set_permissions(&second_source, fs::Permissions::from_mode(0o444)).unwrap();
 
-        let result = rewrite_links_to_targets_with_recovery(
-            &mut workspace,
+        let plan = collect_link_rewrite_plan(
+            &workspace,
             &[("alpha".to_string(), "archive/Alpha.md".to_string())],
-        );
+        )
+        .unwrap();
+        let result = rewrite_links_to_targets_with_recovery(&mut workspace, plan);
 
         fs::set_permissions(&second_source, fs::Permissions::from_mode(0o644)).unwrap();
 
@@ -1310,10 +1357,81 @@ mod tests {
     }
 
     #[test]
+    fn rename_with_hardlinked_source_keeps_original_paths_and_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("B.md"), "# B").unwrap();
+        fs::write(root.join("A.md"), "[[B]]").unwrap();
+        fs::write(root.join("Linked.md"), "[[B]]").unwrap();
+        fs::hard_link(root.join("Linked.md"), root.join("copy.txt")).unwrap();
+        let mut workspace = WorkspaceState {
+            root: root.to_path_buf(),
+            config: WorkspaceConfig::default(),
+            folders: Vec::new(),
+            pages: PageIndex::default(),
+            backlinks: BacklinkIndex::default(),
+            contents: ContentSnapshot::default(),
+        };
+        reindex_workspace(&mut workspace).unwrap();
+        let error =
+            rename_page_in_workspace(&mut workspace, "B.md".into(), "C".into()).unwrap_err();
+        assert!(error.message.contains("Linked.md"));
+        assert!(error.message.contains("hard link"));
+        assert!(error.detail.unwrap().contains("hard link"));
+        assert_eq!(fs::read_to_string(root.join("Linked.md")).unwrap(), "[[B]]");
+        assert_eq!(
+            (
+                root.join("B.md").exists(),
+                root.join("C.md").exists(),
+                fs::read_to_string(root.join("A.md")).unwrap()
+            ),
+            (true, false, "[[B]]".to_string())
+        );
+    }
+
+    #[test]
+    fn read_only_link_blocks_move_before_creating_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("projects")).unwrap();
+        fs::write(root.join("projects/B.md"), "# B").unwrap();
+        let source = root.join("Source.md");
+        fs::write(&source, "[[projects/B]]").unwrap();
+        let mut workspace = WorkspaceState {
+            root: root.to_path_buf(),
+            config: WorkspaceConfig::default(),
+            folders: Vec::new(),
+            pages: PageIndex::default(),
+            backlinks: BacklinkIndex::default(),
+            contents: ContentSnapshot::default(),
+        };
+        reindex_workspace(&mut workspace).unwrap();
+        let original = fs::metadata(&source).unwrap().permissions();
+        let mut readonly = original.clone();
+        readonly.set_readonly(true);
+        fs::set_permissions(&source, readonly).unwrap();
+        let folder = move_folder_in_workspace(&mut workspace, "projects".into(), "archive".into());
+        let page = move_page_in_workspace(&mut workspace, "projects/B.md".into(), "archive".into());
+        fs::set_permissions(&source, original).unwrap();
+        for error in [folder.unwrap_err(), page.unwrap_err()] {
+            assert!(error.message.contains("Source.md"));
+            assert!(error.message.contains("read-only"));
+        }
+        assert!(!root.join("archive").exists());
+        assert!(root.join("projects/B.md").is_file());
+        assert_eq!(fs::read_to_string(&source).unwrap(), "[[projects/B]]");
+        assert!(workspace.pages.get_by_path("projects/B.md").is_some());
+    }
+
+    #[test]
     fn move_folder_moves_pages_and_updates_links() {
         let root = temp_workspace();
         fs::create_dir_all(root.join("projects")).unwrap();
-        fs::write(root.join("projects/Alpha.md"), "# Alpha").unwrap();
+        fs::write(
+            root.join("projects/Alpha.md"),
+            "# Alpha\n[[projects/Alpha]]",
+        )
+        .unwrap();
         fs::write(root.join("Source.md"), "- See [[projects/Alpha]]").unwrap();
         let mut workspace = WorkspaceState {
             root: root.clone(),
@@ -1338,6 +1456,10 @@ mod tests {
         assert_eq!(result.new_path, "archive/projects");
         assert!(root.join("archive/projects/Alpha.md").is_file());
         assert_eq!(
+            fs::read_to_string(root.join("archive/projects/Alpha.md")).unwrap(),
+            "# Alpha\n[[archive/projects/Alpha]]"
+        );
+        assert_eq!(
             fs::read_to_string(root.join("Source.md")).unwrap(),
             "- See [[archive/projects/Alpha]]"
         );
@@ -1353,7 +1475,11 @@ mod tests {
     fn move_and_rename_page_rewrite_links_for_non_ascii_paths() {
         let root = temp_workspace();
         fs::create_dir_all(root.join("projekte")).unwrap();
-        fs::write(root.join("projekte/übersicht.md"), "# Übersicht").unwrap();
+        fs::write(
+            root.join("projekte/übersicht.md"),
+            "# Übersicht\n[[projekte/übersicht]]",
+        )
+        .unwrap();
         fs::write(root.join("Quelle.md"), "- Siehe [[PROJEKTE/ÜBERSICHT]]").unwrap();
         let mut workspace = WorkspaceState {
             root: root.clone(),
@@ -1380,6 +1506,10 @@ mod tests {
 
         assert!(root.join("archiv/rückblick.md").is_file());
         assert_eq!(
+            fs::read_to_string(root.join("archiv/rückblick.md")).unwrap(),
+            "# Übersicht\n[[archiv/rückblick]]"
+        );
+        assert_eq!(
             fs::read_to_string(root.join("Quelle.md")).unwrap(),
             "- Siehe [[archiv/rückblick]]"
         );
@@ -1389,7 +1519,7 @@ mod tests {
                 .backlinks
                 .backlinks_for_target_key("archiv/rückblick")
                 .len(),
-            1
+            2
         );
 
         fs::remove_dir_all(root).unwrap();
