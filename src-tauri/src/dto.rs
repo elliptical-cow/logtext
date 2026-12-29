@@ -121,6 +121,14 @@ pub struct DeleteFolderResultDto {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkUpdateDto {
+    pub updated_link_count: usize,
+    pub rewritten_paths: Vec<String>,
+    pub warning: Option<crate::app_error::AppError>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MovePageResultDto {
@@ -129,19 +137,11 @@ pub struct MovePageResultDto {
     pub pages: Vec<PageSummaryDto>,
     pub folders: Vec<String>,
     pub diagnostics: Vec<Diagnostic>,
-    pub updated_link_count: usize,
+    #[serde(flatten)]
+    pub links: LinkUpdateDto,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RenamePageResultDto {
-    pub old_path: String,
-    pub page: PageSummaryDto,
-    pub pages: Vec<PageSummaryDto>,
-    pub folders: Vec<String>,
-    pub diagnostics: Vec<Diagnostic>,
-    pub updated_link_count: usize,
-}
+pub type RenamePageResultDto = MovePageResultDto;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -152,7 +152,8 @@ pub struct RenameFolderResultDto {
     pub folders: Vec<String>,
     pub diagnostics: Vec<Diagnostic>,
     pub renamed_page_count: usize,
-    pub updated_link_count: usize,
+    #[serde(flatten)]
+    pub links: LinkUpdateDto,
 }
 
 #[derive(Debug, Clone, Serialize)]

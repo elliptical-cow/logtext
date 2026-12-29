@@ -687,7 +687,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(result.page.path, "archive/Alpha.md");
-        assert_eq!(result.updated_link_count, 3);
+        assert_eq!(result.links.updated_link_count, 3);
         assert_eq!(
             fs::read_to_string(root.join("Source.md")).unwrap(),
             "- Plain [[archive/Alpha]]\n- Alias [[archive/Alpha|Alpha Page]]\n- Other [[Beta]]"
@@ -744,7 +744,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(result.page.path, "team/Nadine.md");
-        assert_eq!(result.updated_link_count, 3);
+        assert_eq!(result.links.updated_link_count, 3);
         assert_eq!(
             fs::read_to_string(root.join("Source.md")).unwrap(),
             "- Plain [[team/Nadine]]\n- Extension [[team/Nadine]]\n- Alias [[team/Nadine|Nadine]]\n- Other [[people/Jens]]"
@@ -777,7 +777,7 @@ mod tests {
 
         assert_eq!(result.old_path, "Alpha.md");
         assert_eq!(result.page.path, "Beta.md");
-        assert_eq!(result.updated_link_count, 3);
+        assert_eq!(result.links.updated_link_count, 3);
         assert!(!root.join("Alpha.md").exists());
         assert!(root.join("Beta.md").is_file());
         assert_eq!(
@@ -824,7 +824,7 @@ mod tests {
 
         assert_eq!(result.old_path, "mathias.md");
         assert_eq!(result.page.path, "Mathias.md");
-        assert_eq!(result.updated_link_count, 1);
+        assert_eq!(result.links.updated_link_count, 1);
         assert!(root.join("Mathias.md").is_file());
         let file_names: Vec<_> = fs::read_dir(&root)
             .unwrap()
@@ -871,7 +871,7 @@ mod tests {
         assert_eq!(result.old_path, "team");
         assert_eq!(result.new_path, "people");
         assert_eq!(result.renamed_page_count, 2);
-        assert_eq!(result.updated_link_count, 2);
+        assert_eq!(result.links.updated_link_count, 2);
         assert!(!root.join("team").exists());
         assert!(root.join("people").join("Alpha.md").is_file());
         assert!(root.join("people").join("sub").join("Beta.md").is_file());
@@ -928,7 +928,7 @@ mod tests {
         assert_eq!(result.old_path, "team");
         assert_eq!(result.new_path, "Team");
         assert_eq!(result.renamed_page_count, 1);
-        assert_eq!(result.updated_link_count, 1);
+        assert_eq!(result.links.updated_link_count, 1);
         let folder_names: Vec<_> = fs::read_dir(&root)
             .unwrap()
             .map(|entry| entry.unwrap().file_name())

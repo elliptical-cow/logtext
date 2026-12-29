@@ -271,30 +271,27 @@ export type DeleteFolderResult = {
   diagnostics: Diagnostic[];
 };
 
-export type MovePageResult = {
+type LinkUpdate = {
+  updatedLinkCount: number;
+  rewrittenPaths: string[];
+  warning: { message: string; detail?: string } | null;
+};
+
+export type MovePageResult = LinkUpdate & {
   oldPath: string;
   page: PageSummary;
   pages: PageSummary[];
   folders: string[];
   diagnostics: Diagnostic[];
-  updatedLinkCount: number;
 };
 
-export type RenamePageResult = {
-  oldPath: string;
-  page: PageSummary;
-  pages: PageSummary[];
-  folders: string[];
-  diagnostics: Diagnostic[];
-  updatedLinkCount: number;
-};
+export type RenamePageResult = MovePageResult;
 
-export type RenameFolderResult = {
+export type RenameFolderResult = LinkUpdate & {
   oldPath: string;
   newPath: string;
   pages: PageSummary[];
   folders: string[];
   diagnostics: Diagnostic[];
   renamedPageCount: number;
-  updatedLinkCount: number;
 };

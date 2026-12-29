@@ -12,8 +12,8 @@ use crate::app_error::{AppError, AppResult};
 use crate::app_state::WorkspaceState;
 use crate::dto::{
     page_summaries, page_summary, CreateFolderResultDto, CreatePageResultDto,
-    DeleteFolderResultDto, DeletePageResultDto, MovePageResultDto, RenameFolderResultDto,
-    RenamePageResultDto,
+    DeleteFolderResultDto, DeletePageResultDto, LinkUpdateDto, MovePageResultDto,
+    RenameFolderResultDto, RenamePageResultDto,
 };
 use crate::index::page_index::{default_h1_for_path, Page, PageIndex};
 use crate::parser::wiki_links::rewrite_wiki_link_targets;
@@ -262,7 +262,7 @@ pub(crate) fn move_page_in_workspace(
             pages: page_summaries(&workspace.pages),
             folders: workspace.folders.clone(),
             diagnostics: workspace.pages.collision_diagnostics(),
-            updated_link_count: 0,
+            links: LinkUpdateDto::default(),
         });
     }
 
@@ -323,8 +323,15 @@ pub(crate) fn move_page_in_workspace(
                 format!("Failed to index moved page '{target_path}'"),
             )
         })?;
-    let updated_link_count = rewrite_links_to_targets_with_recovery(workspace, plan)?;
-    refresh_workspace_folders(workspace)?;
+    let mut links = rewrite_links_to_targets_with_recovery(workspace, plan);
+    if let Err(error) = refresh_workspace_folders(workspace) {
+        links.warning = Some(error);
+    }
+    let page = workspace
+        .pages
+        .get_by_path(&target_path)
+        .cloned()
+        .unwrap_or(page);
 
     Ok(MovePageResultDto {
         old_path: resolved_path,
@@ -332,7 +339,7 @@ pub(crate) fn move_page_in_workspace(
         pages: page_summaries(&workspace.pages),
         folders: workspace.folders.clone(),
         diagnostics: workspace.pages.collision_diagnostics(),
-        updated_link_count,
+        links,
     })
 }
 
@@ -391,7 +398,7 @@ pub(crate) fn rename_page_in_workspace(
             pages: page_summaries(&workspace.pages),
             folders: workspace.folders.clone(),
             diagnostics: workspace.pages.collision_diagnostics(),
-            updated_link_count: 0,
+            links: LinkUpdateDto::default(),
         });
     }
 
@@ -440,8 +447,15 @@ pub(crate) fn rename_page_in_workspace(
                 format!("Failed to index renamed page '{target_path}'"),
             )
         })?;
-    let updated_link_count = rewrite_links_to_targets_with_recovery(workspace, plan)?;
-    refresh_workspace_folders(workspace)?;
+    let mut links = rewrite_links_to_targets_with_recovery(workspace, plan);
+    if let Err(error) = refresh_workspace_folders(workspace) {
+        links.warning = Some(error);
+    }
+    let page = workspace
+        .pages
+        .get_by_path(&target_path)
+        .cloned()
+        .unwrap_or(page);
 
     Ok(RenamePageResultDto {
         old_path: resolved_path,
@@ -449,7 +463,7 @@ pub(crate) fn rename_page_in_workspace(
         pages: page_summaries(&workspace.pages),
         folders: workspace.folders.clone(),
         diagnostics: workspace.pages.collision_diagnostics(),
-        updated_link_count,
+        links,
     })
 }
 
@@ -477,7 +491,7 @@ fn move_folder_to_path(
             folders: workspace.folders.clone(),
             diagnostics: workspace.pages.collision_diagnostics(),
             renamed_page_count: 0,
-            updated_link_count: 0,
+            links: LinkUpdateDto::default(),
         });
     }
 
@@ -548,8 +562,13 @@ fn move_folder_to_path(
         )
     })?;
 
-    reindex_after_file_operation(workspace)?;
-    let updated_link_count = rewrite_links_to_targets_with_recovery(workspace, plan)?;
+    let links = match reindex_after_file_operation(workspace) {
+        Ok(()) => rewrite_links_to_targets_with_recovery(workspace, plan),
+        Err(error) => LinkUpdateDto {
+            warning: Some(error),
+            ..Default::default()
+        },
+    };
 
     Ok(RenameFolderResultDto {
         old_path: old_folder,
@@ -558,7 +577,7 @@ fn move_folder_to_path(
         folders: workspace.folders.clone(),
         diagnostics: workspace.pages.collision_diagnostics(),
         renamed_page_count: target_rewrites.len(),
-        updated_link_count,
+        links,
     })
 }
 
@@ -632,49 +651,35 @@ fn prepare_link_rewrites(
     Ok(plan)
 }
 
-fn rewrite_links_to_targets(
-    workspace: &mut WorkspaceState,
-    rewrite_plan: Vec<LinkRewrite>,
-) -> AppResult<usize> {
-    let updated_link_count = rewrite_plan
-        .iter()
-        .map(|rewrite| rewrite.replacements)
-        .sum();
-
-    for rewrite in rewrite_plan {
-        crate::atomic_write::replace_text(&rewrite.absolute_path, &rewrite.original, &rewrite.rewritten).map_err(|error| {
-            AppError::io(
-                "A linked page could not be updated. Check its permissions and review affected wiki links.",
-                format!("Failed to update links in '{}': {error}", rewrite.page_path),
-            )
-        })?;
-        workspace.index_page_content(rewrite.page_path, rewrite.rewritten);
-    }
-
-    Ok(updated_link_count)
-}
-
 fn rewrite_links_to_targets_with_recovery(
     workspace: &mut WorkspaceState,
     plan: Vec<LinkRewrite>,
-) -> AppResult<usize> {
-    rewrite_links_to_targets(workspace, plan).map_err(|error| {
-        // Writes cannot be made transactional across independent Markdown
-        // files, so restore derived state from disk after a partial failure.
-        let original_detail = error.detail.unwrap_or(error.message);
-        match reindex_workspace(workspace) {
-            Ok(()) => AppError::io(
-                "The file operation completed, but not all wiki links could be updated. The workspace index was rebuilt; review affected links.",
-                format!("{original_detail}. Workspace index was rebuilt after the link update failure."),
-            ),
-            Err(reindex_error) => AppError::internal(
-                "The file operation completed, but wiki links and the workspace index could not be updated. Reopen the workspace before continuing.",
-                format!(
-                    "{original_detail}. Failed to rebuild workspace index after the link update failure: {reindex_error}"
+) -> LinkUpdateDto {
+    let mut result = LinkUpdateDto::default();
+    for rewrite in plan {
+        if let Err(error) = crate::atomic_write::replace_text(
+            &rewrite.absolute_path,
+            &rewrite.original,
+            &rewrite.rewritten,
+        ) {
+            let detail = format!("Failed to update links in '{}': {error}", rewrite.page_path);
+            result.warning = Some(match reindex_workspace(workspace) {
+                Ok(()) => AppError::io(
+                    format!("The file operation completed, but links in '{}' could not be updated. Review affected links.", rewrite.page_path),
+                    format!("{detail}. Workspace index was rebuilt after the link update failure."),
                 ),
-            ),
+                Err(reindex_error) => AppError::internal(
+                    "The file operation completed, but wiki links and the workspace index could not be updated. Reopen the workspace before continuing.",
+                    format!("{detail}. Failed to rebuild workspace index after the link update failure: {reindex_error}"),
+                ),
+            });
+            break;
         }
-    })
+        result.updated_link_count += rewrite.replacements;
+        result.rewritten_paths.push(rewrite.page_path.clone());
+        workspace.index_page_content(rewrite.page_path, rewrite.rewritten);
+    }
+    result
 }
 
 fn collect_link_rewrite_plan(
@@ -1122,7 +1127,9 @@ mod tests {
 
         fs::set_permissions(&source_path, fs::Permissions::from_mode(0o644)).unwrap();
 
-        let error = result.unwrap_err();
+        assert_eq!(result.updated_link_count, 0);
+        assert!(result.rewritten_paths.is_empty());
+        let error = result.warning.unwrap();
         assert_eq!(error.code, crate::app_error::AppErrorCode::Io);
         let detail = error.detail.unwrap();
         assert!(detail.contains("Failed to update links in 'Source.md'"));
@@ -1170,7 +1177,9 @@ mod tests {
 
         fs::set_permissions(&second_source, fs::Permissions::from_mode(0o644)).unwrap();
 
-        let error = result.unwrap_err();
+        assert_eq!(result.updated_link_count, 1);
+        assert_eq!(result.rewritten_paths, ["A-source.md"]);
+        let error = result.warning.unwrap();
         assert_eq!(error.code, crate::app_error::AppErrorCode::Io);
         let detail = error.detail.unwrap();
         assert!(detail.contains("Failed to update links in 'B-source.md'"));
@@ -1325,7 +1334,7 @@ mod tests {
             "archive/2026".to_string(),
         )
         .unwrap();
-        assert_eq!(page_result.updated_link_count, 0);
+        assert_eq!(page_result.links.updated_link_count, 0);
         assert_eq!(
             fs::read_to_string(root.join("archive/2026/Roadmap.md")).unwrap(),
             "# Roadmap\n\n![Chart](media/chart.png)"
@@ -1345,7 +1354,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(folder_result.updated_link_count, 0);
+        assert_eq!(folder_result.links.updated_link_count, 0);
         assert_eq!(
             fs::read_to_string(root.join("archive/projects/Notes.md")).unwrap(),
             "# Notes\n\n![Chart](media/chart.png)"
@@ -1452,6 +1461,11 @@ mod tests {
 
         assert_eq!(result.old_path, "projects");
         assert_eq!(result.new_path, "archive/projects");
+        assert_eq!(
+            result.links.rewritten_paths,
+            ["Source.md", "archive/projects/Alpha.md"]
+        );
+        assert!(result.links.warning.is_none());
         assert!(root.join("archive/projects/Alpha.md").is_file());
         assert_eq!(
             fs::read_to_string(root.join("archive/projects/Alpha.md")).unwrap(),
