@@ -42,7 +42,7 @@ pub(crate) fn open_page_in_workspace(
         .map_err(|error| format!("Failed to read page '{path}': {error}"))?;
     if !read_only {
         if let Some(updated) = markdown_with_default_h1(&content, &path) {
-            fs::write(&absolute_path, &updated)
+            crate::atomic_write::replace_text(&absolute_path, &content, &updated)
                 .map_err(|error| format!("Failed to add page heading '{path}': {error}"))?;
             content = updated;
             workspace.index_page_content(path.clone(), content.clone());
@@ -82,8 +82,18 @@ pub(crate) fn save_page_to_disk(
         });
     }
 
-    fs::write(&absolute_path, &content)
-        .map_err(|error| format!("Failed to write page '{}': {error}", relative_path))?;
+    if let Err(error) = crate::atomic_write::replace_text(&absolute_path, &disk_content, &content) {
+        if error.kind() == std::io::ErrorKind::WouldBlock {
+            let disk_content = fs::read_to_string(&absolute_path).map_err(|e| e.to_string())?;
+            return Ok(SavePageResultDto::Conflict {
+                path: relative_path,
+                current_modified_at: modified_at_millis(&absolute_path)?,
+                current_content_hash: content_hash(&disk_content),
+                disk_content,
+            });
+        }
+        return Err(format!("Failed to write page '{relative_path}': {error}"));
+    }
 
     let modified_at = modified_at_millis(&absolute_path)
         .unwrap_or_else(|_| system_time_millis(SystemTime::now()));
@@ -147,6 +157,26 @@ mod tests {
     use crate::workspace_index::reindex_workspace;
 
     static TEMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    #[test]
+    fn refuses_hardlinked_pages_without_changing_either_name() {
+        let root = temp_workspace();
+        let path = root.join("Inbox.md");
+        let alias = root.join("Alias.md");
+        fs::write(&path, "original").unwrap();
+        fs::hard_link(&path, &alias).unwrap();
+        let result = save_page_to_disk(
+            "Inbox.md".into(),
+            path.clone(),
+            "changed".into(),
+            String::new(),
+            content_hash("original"),
+        );
+        assert!(result.unwrap_err().contains("hard link"));
+        assert_eq!(fs::read_to_string(path).unwrap(), "original");
+        assert_eq!(fs::read_to_string(alias).unwrap(), "original");
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn read_only_reload_preserves_headingless_file_until_normal_open() {

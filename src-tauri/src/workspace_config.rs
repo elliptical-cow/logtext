@@ -296,7 +296,7 @@ fn validate_preference_folder_input(field: &str, value: &str) -> Result<(), Stri
 fn write_workspace_config(path: &Path, config: &WorkspaceConfig) -> Result<(), String> {
     let content = serde_json::to_string_pretty(config)
         .map_err(|error| format!("Failed to serialize workspace .config: {error}"))?;
-    fs::write(path, format!("{content}\n"))
+    crate::atomic_write::save_config(path, &format!("{content}\n"))
         .map_err(|error| format!("Failed to write workspace .config: {error}"))
 }
 

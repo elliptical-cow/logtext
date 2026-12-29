@@ -6,6 +6,7 @@
 
 pub mod app_error;
 pub mod app_state;
+mod atomic_write;
 pub mod commands;
 pub mod config_commands;
 pub mod content_snapshot;

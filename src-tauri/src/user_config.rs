@@ -92,7 +92,7 @@ fn load_or_create_user_config_at(path: &Path) -> Result<UserConfig, String> {
 fn write_user_config(path: &Path, config: &UserConfig) -> Result<(), String> {
     let content = serde_json::to_string_pretty(config)
         .map_err(|error| format!("Failed to serialize user .logtext: {error}"))?;
-    fs::write(path, format!("{content}\n"))
+    crate::atomic_write::save_config(path, &format!("{content}\n"))
         .map_err(|error| format!("Failed to write user .logtext: {error}"))
 }
 

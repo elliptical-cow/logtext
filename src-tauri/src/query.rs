@@ -303,7 +303,7 @@ fn set_task_status_in_workspace(
         updated_content.replace_range(range, &replacement);
     }
 
-    fs::write(&absolute_path, &updated_content)
+    crate::atomic_write::replace_text(&absolute_path, &content, &updated_content)
         .map_err(|error| format!("Failed to write page '{}': {error}", resolved_path))?;
     workspace.index_page_content(resolved_path.clone(), updated_content.clone());
 
@@ -515,7 +515,7 @@ pub(crate) fn update_task_priority_in_workspace(
         (None, None) => {}
     }
 
-    fs::write(&absolute_path, &updated_content)
+    crate::atomic_write::replace_text(&absolute_path, &content, &updated_content)
         .map_err(|error| format!("Failed to write page '{}': {error}", resolved_path))?;
     workspace.index_page_content(resolved_path.clone(), updated_content.clone());
 
@@ -563,7 +563,7 @@ pub(crate) fn toggle_checkbox_in_workspace(
         next_marker,
     );
 
-    fs::write(&absolute_path, &updated_content)
+    crate::atomic_write::replace_text(&absolute_path, &content, &updated_content)
         .map_err(|error| format!("Failed to write page '{}': {error}", resolved_path))?;
     workspace.index_page_content(resolved_path.clone(), updated_content);
 

@@ -27,6 +27,7 @@ use crate::workspace_index::reindex_workspace;
 struct LinkRewrite {
     page_path: String,
     absolute_path: PathBuf,
+    original: String,
     rewritten: String,
     replacements: usize,
 }
@@ -598,7 +599,7 @@ fn rewrite_links_to_targets(
         .sum();
 
     for rewrite in rewrite_plan {
-        fs::write(&rewrite.absolute_path, &rewrite.rewritten).map_err(|error| {
+        crate::atomic_write::replace_text(&rewrite.absolute_path, &rewrite.original, &rewrite.rewritten).map_err(|error| {
             AppError::io(
                 "A linked page could not be updated. Check its permissions and review affected wiki links.",
                 format!("Failed to update links in '{}': {error}", rewrite.page_path),
@@ -661,6 +662,7 @@ fn collect_link_rewrite_plan(
         rewrite_plan.push(LinkRewrite {
             page_path: page.path,
             absolute_path,
+            original: content,
             rewritten,
             replacements,
         });
