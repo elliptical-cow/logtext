@@ -55,29 +55,78 @@ pub fn parse_blocks_with_task_states(markdown: &str, task_states: &[String]) -> 
     build_tree(&flat, 0, None).0
 }
 
-fn parse_flat_blocks(lines: &[String], task_states: &[String]) -> Vec<FlatBlock> {
-    let mut blocks = Vec::new();
-    let mut current: Option<FlatBlock> = None;
-    let mut active_fence: Option<(char, usize)> = None;
-    let mut active_math_block = false;
+#[derive(Default)]
+struct ProtectedLines {
+    active_fence: Option<(char, usize)>,
+    active_math_block: bool,
+}
 
-    for (index, line) in lines.iter().enumerate() {
-        let line_number = index + 1;
+impl ProtectedLines {
+    fn contains(&mut self, line: &str) -> bool {
         let fence_marker = markdown_fence_marker(line);
-        let is_code_line = active_fence.is_some() || fence_marker.is_some();
+        let is_code_line = self.active_fence.is_some() || fence_marker.is_some();
         if let Some((marker, length)) = fence_marker {
-            match active_fence {
+            match self.active_fence {
                 Some((open_marker, open_length))
                     if marker == open_marker && length >= open_length =>
                 {
-                    active_fence = None;
+                    self.active_fence = None;
                 }
-                None => active_fence = Some((marker, length)),
+                None => self.active_fence = Some((marker, length)),
                 _ => {}
             }
         }
-        let is_math_line = !is_code_line && markdown_math_block_line(line, &mut active_math_block);
-        let is_protected_line = is_code_line || is_math_line;
+        let is_math_line =
+            !is_code_line && markdown_math_block_line(line, &mut self.active_math_block);
+        is_code_line || is_math_line
+    }
+}
+
+pub(crate) fn heading_contexts_by_line(markdown: &str) -> Vec<Vec<String>> {
+    let mut headings = Vec::new();
+    let mut protected = ProtectedLines::default();
+    let mut contexts = Vec::new();
+    for line in markdown.lines() {
+        if !protected.contains(line) {
+            if let Some((level, heading)) = parse_heading(line) {
+                while headings
+                    .last()
+                    .is_some_and(|(previous, _)| *previous >= level)
+                {
+                    headings.pop();
+                }
+                headings.push((level, heading));
+            }
+        }
+        contexts.push(
+            headings
+                .iter()
+                .map(|(_, title)| title.to_string())
+                .collect(),
+        );
+    }
+    contexts
+}
+
+pub(crate) fn parse_heading(line: &str) -> Option<(usize, &str)> {
+    let trimmed = line.trim_start();
+    let level = trimmed.bytes().take_while(|byte| *byte == b'#').count();
+    if level == 0 || level > 6 || !matches!(trimmed.as_bytes().get(level), Some(b' ')) {
+        return None;
+    }
+
+    let heading = trimmed[level + 1..].trim().trim_end_matches('#').trim();
+    (!heading.is_empty()).then_some((level, heading))
+}
+
+fn parse_flat_blocks(lines: &[String], task_states: &[String]) -> Vec<FlatBlock> {
+    let mut blocks = Vec::new();
+    let mut current: Option<FlatBlock> = None;
+    let mut protected = ProtectedLines::default();
+
+    for (index, line) in lines.iter().enumerate() {
+        let line_number = index + 1;
+        let is_protected_line = protected.contains(line);
         let line_links = if is_protected_line {
             Vec::new()
         } else {

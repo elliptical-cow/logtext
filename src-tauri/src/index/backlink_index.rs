@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::index::page_index::title_from_markdown_or_path;
-use crate::parser::blocks::{parse_blocks, ParsedBlock};
+use crate::parser::blocks::{heading_contexts_by_line, parse_blocks, ParsedBlock};
 use crate::workspace::paths::page_key_from_link_target;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -277,35 +277,6 @@ fn source_lines_for_range(source_lines: &[&str], start: usize, end: usize) -> Ve
         .collect()
 }
 
-fn heading_contexts_by_line(markdown: &str) -> Vec<Vec<String>> {
-    let mut contexts = Vec::new();
-    let mut current_headings: Vec<String> = Vec::new();
-
-    for line in markdown.lines() {
-        if let Some((level, heading)) = parse_heading(line) {
-            current_headings.truncate(level.saturating_sub(1));
-            current_headings.push(heading.to_string());
-        }
-
-        contexts.push(current_headings.clone());
-    }
-
-    contexts
-}
-
-fn parse_heading(line: &str) -> Option<(usize, &str)> {
-    let trimmed = line.trim_start();
-    let level = trimmed.bytes().take_while(|byte| *byte == b'#').count();
-
-    if level == 0 || level > 6 || !matches!(trimmed.as_bytes().get(level), Some(b' ')) {
-        return None;
-    }
-
-    let heading = trimmed[level + 1..].trim().trim_end_matches('#').trim();
-
-    (!heading.is_empty()).then_some((level, heading))
-}
-
 fn deindent_markdown(markdown: &str, indent: usize) -> String {
     if indent == 0 {
         return markdown.to_string();
@@ -520,7 +491,7 @@ mod tests {
         let mut index = BacklinkIndex::default();
         index.index_page(
             "projects/forecasts.md".to_string(),
-            "# Kapitel 1\nIntro\n## Abschnitt 2\n- Link [[Alpha]]\n### Unterabschnitt 3\nText [[Beta]]",
+            "# Kapitel 1\nIntro\n### Abschnitt 2\n- Link [[Alpha]]\n### Unterabschnitt 3\n~~~\n# Code\n~~~\nText [[Beta]]",
         );
 
         let alpha = index.backlinks_for_target_key("alpha");
@@ -532,11 +503,7 @@ mod tests {
         let beta = index.backlinks_for_target_key("beta");
         assert_eq!(
             beta[0].source_headings,
-            vec![
-                "Kapitel 1".to_string(),
-                "Abschnitt 2".to_string(),
-                "Unterabschnitt 3".to_string()
-            ]
+            vec!["Kapitel 1".to_string(), "Unterabschnitt 3".to_string()]
         );
     }
 

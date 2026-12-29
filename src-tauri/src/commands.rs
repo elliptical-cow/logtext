@@ -1238,7 +1238,7 @@ mod tests {
         let root = temp_workspace();
         fs::write(
             root.join("Inbox.md"),
-            "# Project Alpha\n## Risks\n- Area planning\n  - Waiting on supplier\n    - TODO [#A] Confirm date",
+            "# Project Alpha\n### Archive\n### Risks\n```\n# Code\n```\n$$\n# Math\n$$\n- Area planning\n  - Waiting on supplier\n    - TODO [#A] Confirm date",
         )
         .unwrap();
         let workspace = test_workspace_state(

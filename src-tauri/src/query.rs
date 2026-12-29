@@ -14,8 +14,8 @@ use crate::dto::{
 use crate::index::page_index::Page;
 use crate::page_io::content_hash;
 use crate::parser::blocks::{
-    checkbox_marker, list_marker_end, parse_blocks_with_task_states, parse_priority_cookie,
-    task_status_prefix, BlockAttribute, ParsedBlock,
+    checkbox_marker, heading_contexts_by_line, list_marker_end, parse_blocks_with_task_states,
+    parse_heading, parse_priority_cookie, task_status_prefix, BlockAttribute, ParsedBlock,
 };
 use crate::parser::wiki_links::{parse_wiki_links, WikiLink};
 use crate::workspace::paths::workspace_write_path;
@@ -779,33 +779,6 @@ fn merge_effective_attributes(
 
 fn block_context_text(block: &ParsedBlock) -> String {
     block.text.trim().to_string()
-}
-
-fn heading_contexts_by_line(markdown: &str) -> Vec<Vec<String>> {
-    let mut contexts = Vec::new();
-    let mut current_headings: Vec<String> = Vec::new();
-
-    for line in markdown.lines() {
-        if let Some((level, heading)) = parse_heading(line) {
-            current_headings.truncate(level.saturating_sub(1));
-            current_headings.push(heading.to_string());
-        }
-
-        contexts.push(current_headings.clone());
-    }
-
-    contexts
-}
-
-fn parse_heading(line: &str) -> Option<(usize, &str)> {
-    let trimmed = line.trim_start();
-    let level = trimmed.bytes().take_while(|byte| *byte == b'#').count();
-    if level == 0 || level > 6 || !matches!(trimmed.as_bytes().get(level), Some(b' ')) {
-        return None;
-    }
-
-    let heading = trimmed[level + 1..].trim().trim_end_matches('#').trim();
-    (!heading.is_empty()).then_some((level, heading))
 }
 
 fn task_links(

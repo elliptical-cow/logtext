@@ -8,6 +8,7 @@ use tauri::State;
 
 use crate::app_state::{AppState, WorkspaceState};
 use crate::media_cleanup::find_unused_media;
+use crate::parser::wiki_links::markdown_fence_marker;
 use crate::workspace::paths::resolve_workspace_relative_path;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -209,19 +210,6 @@ fn markdown_image_references(markdown: &str) -> Vec<MarkdownImageReference> {
         }
     }
     references
-}
-
-fn markdown_fence_marker(line: &str) -> Option<(char, usize)> {
-    let trimmed = line.trim_start();
-    let marker = trimmed.chars().next()?;
-    if marker != '`' && marker != '~' {
-        return None;
-    }
-    let length = trimmed
-        .chars()
-        .take_while(|character| *character == marker)
-        .count();
-    (length >= 3).then_some((marker, length))
 }
 
 fn markdown_image_target(raw: &str) -> String {
