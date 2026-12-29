@@ -256,42 +256,33 @@ export type CreateFolderResult = {
   folders: string[];
 };
 
-export type DeletePageResult = {
-  deletedPath: string;
+export type FileOperationResult = {
   pages: PageSummary[];
   folders: string[];
   diagnostics: Diagnostic[];
-};
-
-export type DeleteFolderResult = {
-  deletedPath: string;
-  deletedPagePaths: string[];
-  pages: PageSummary[];
-  folders: string[];
-  diagnostics: Diagnostic[];
-};
-
-type LinkUpdate = {
-  updatedLinkCount: number;
-  rewrittenPaths: string[];
+  navigation: Pick<WorkspaceState,
+    "journalFolder" | "folderPageSort" | "manualPageOrder" | "folderColors" |
+    "expandedFolders" | "pageFavorites" | "recentPages" | "lastOpenedAt" |
+    "lastEditorPath" | "lastRightPanePath"
+  >;
   warning: { message: string; detail?: string } | null;
 };
 
-export type MovePageResult = LinkUpdate & {
+export type DeletePageResult = FileOperationResult & { deletedPath: string };
+
+export type DeleteFolderResult = DeletePageResult & { deletedPagePaths: string[] };
+
+type LinkUpdate = FileOperationResult & {
   oldPath: string;
-  page: PageSummary;
-  pages: PageSummary[];
-  folders: string[];
-  diagnostics: Diagnostic[];
+  updatedLinkCount: number;
+  rewrittenPaths: string[];
 };
+
+export type MovePageResult = LinkUpdate & { page: PageSummary };
 
 export type RenamePageResult = MovePageResult;
 
 export type RenameFolderResult = LinkUpdate & {
-  oldPath: string;
   newPath: string;
-  pages: PageSummary[];
-  folders: string[];
-  diagnostics: Diagnostic[];
   renamedPageCount: number;
 };

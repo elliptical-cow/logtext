@@ -32,12 +32,7 @@ import {
   saveTaskOverviewConfig as saveTaskOverviewConfigCommand,
   saveWorkspaceSessionConfig,
 } from "../api.js";
-import {
-  recordPageOpen,
-  remapPageOpenHistoryFolder,
-  remapPageOpenHistoryPath,
-  removePageOpenHistory,
-} from "../pageOpenHistory.js";
+import { recordPageOpen } from "../pageOpenHistory.js";
 import { toErrorPresentation } from "../errors.js";
 import { DEFAULT_TASK_STATE_COLORS } from "../taskColors.js";
 import { DEFAULT_TASK_STATES } from "../taskKeywords.js";
@@ -45,6 +40,7 @@ import { themeStore } from "./theme.js";
 import { DEFAULT_JOURNAL_FOLDER } from "../journals.js";
 import type {
   Diagnostic,
+  FileOperationResult,
   BacklinkViewConfig,
   FolderColors,
   ManualPageOrder,
@@ -207,6 +203,32 @@ function createWorkspaceStore() {
     currentState = state;
   });
 
+  async function fileOperation<T extends FileOperationResult>(action: () => Promise<T>) {
+    const requestGeneration = generation;
+    update((state) => ({ ...state, loading: true, error: null }));
+    try {
+      const result = await action();
+      if (requestGeneration !== generation) return null;
+      generation++;
+      update((state) => ({
+        ...state,
+        ...result.navigation,
+        pages: result.pages,
+        folders: result.folders,
+        diagnostics: result.diagnostics,
+        loading: false,
+        error: result.warning?.message ?? null,
+        errorDetail: result.warning?.detail ?? null,
+      }));
+      return result;
+    } catch (error) {
+      if (requestGeneration === generation) {
+        update((state) => ({ ...state, loading: false, ...workspaceError(error) }));
+      }
+      return null;
+    }
+  }
+
   return {
     subscribe,
     clear() {
@@ -320,177 +342,18 @@ function createWorkspaceStore() {
       }
     },
     async deletePage(path: string) {
-      update((state) => ({ ...state, loading: true, error: null }));
-
-      try {
-        const result = await deletePageCommand(path);
-        update((state) => ({
-          ...state,
-          pages: result.pages,
-          folders: result.folders,
-          pageFavorites: state.pageFavorites.filter(
-            (favoritePath) => favoritePath !== result.deletedPath,
-          ),
-          recentPages: state.recentPages.filter((recentPath) => recentPath !== result.deletedPath),
-          lastOpenedAt: removePageOpenHistory(state.lastOpenedAt, [result.deletedPath]),
-          diagnostics: result.diagnostics,
-          loading: false,
-          error: null,
-        }));
-        return result.deletedPath;
-      } catch (error) {
-        update((state) => ({
-          ...state,
-          loading: false,
-          ...workspaceError(error),
-        }));
-        return null;
-      }
+      const result = await fileOperation(() => deletePageCommand(path));
+      return result?.deletedPath ?? null;
     },
-    async deleteFolder(path: string) {
-      update((state) => ({ ...state, loading: true, error: null }));
-
-      try {
-        const result = await deleteFolderCommand(path);
-        update((state) => ({
-          ...state,
-          pages: result.pages,
-          folders: result.folders,
-          pageFavorites: state.pageFavorites.filter(
-            (favoritePath) =>
-              !result.deletedPagePaths.some((deletedPath) => deletedPath === favoritePath),
-          ),
-          recentPages: state.recentPages.filter(
-            (recentPath) =>
-              !result.deletedPagePaths.some((deletedPath) => deletedPath === recentPath),
-          ),
-          lastOpenedAt: removePageOpenHistory(state.lastOpenedAt, result.deletedPagePaths),
-          diagnostics: result.diagnostics,
-          loading: false,
-          error: null,
-        }));
-        return result;
-      } catch (error) {
-        update((state) => ({
-          ...state,
-          loading: false,
-          ...workspaceError(error),
-        }));
-        return null;
-      }
-    },
-    async movePage(path: string, targetFolder: string) {
-      update((state) => ({ ...state, loading: true, error: null }));
-
-      try {
-        const result = await movePageCommand(path, targetFolder);
-        update((state) => ({
-          ...state,
-          pages: result.pages,
-          folders: result.folders,
-          diagnostics: result.diagnostics,
-          lastOpenedAt: remapPageOpenHistoryPath(
-            state.lastOpenedAt,
-            result.oldPath,
-            result.page.path,
-          ),
-          loading: false,
-          error: null,
-        }));
-        return result;
-      } catch (error) {
-        update((state) => ({
-          ...state,
-          loading: false,
-          ...workspaceError(error),
-        }));
-        return null;
-      }
-    },
-    async moveFolder(path: string, targetFolder: string) {
-      update((state) => ({ ...state, loading: true, error: null }));
-
-      try {
-        const result = await moveFolderCommand(path, targetFolder);
-        update((state) => ({
-          ...state,
-          pages: result.pages,
-          folders: result.folders,
-          diagnostics: result.diagnostics,
-          lastOpenedAt: remapPageOpenHistoryFolder(
-            state.lastOpenedAt,
-            result.oldPath,
-            result.newPath,
-          ),
-          loading: false,
-          error: null,
-        }));
-        return result;
-      } catch (error) {
-        update((state) => ({
-          ...state,
-          loading: false,
-          ...workspaceError(error),
-        }));
-        return null;
-      }
-    },
-    async renamePage(path: string, newName: string) {
-      update((state) => ({ ...state, loading: true, error: null }));
-
-      try {
-        const result = await renamePageCommand(path, newName);
-        update((state) => ({
-          ...state,
-          pages: result.pages,
-          folders: result.folders,
-          diagnostics: result.diagnostics,
-          lastOpenedAt: remapPageOpenHistoryPath(
-            state.lastOpenedAt,
-            result.oldPath,
-            result.page.path,
-          ),
-          loading: false,
-          error: null,
-        }));
-        return result;
-      } catch (error) {
-        update((state) => ({
-          ...state,
-          loading: false,
-          ...workspaceError(error),
-        }));
-        return null;
-      }
-    },
-    async renameFolder(path: string, newName: string) {
-      update((state) => ({ ...state, loading: true, error: null }));
-
-      try {
-        const result = await renameFolderCommand(path, newName);
-        update((state) => ({
-          ...state,
-          pages: result.pages,
-          folders: result.folders,
-          diagnostics: result.diagnostics,
-          lastOpenedAt: remapPageOpenHistoryFolder(
-            state.lastOpenedAt,
-            result.oldPath,
-            result.newPath,
-          ),
-          loading: false,
-          error: null,
-        }));
-        return result;
-      } catch (error) {
-        update((state) => ({
-          ...state,
-          loading: false,
-          ...workspaceError(error),
-        }));
-        return null;
-      }
-    },
+    deleteFolder: (path: string) => fileOperation(() => deleteFolderCommand(path)),
+    movePage: (path: string, targetFolder: string) =>
+      fileOperation(() => movePageCommand(path, targetFolder)),
+    moveFolder: (path: string, targetFolder: string) =>
+      fileOperation(() => moveFolderCommand(path, targetFolder)),
+    renamePage: (path: string, newName: string) =>
+      fileOperation(() => renamePageCommand(path, newName)),
+    renameFolder: (path: string, newName: string) =>
+      fileOperation(() => renameFolderCommand(path, newName)),
     async refreshPages() {
       const requestGeneration = generation;
       try {

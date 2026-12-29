@@ -24,9 +24,42 @@ pub struct PageSummaryDto {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct NavigationPathsDto {
+    pub journal_folder: String,
+    pub folder_page_sort: HashMap<String, String>,
+    pub manual_page_order: HashMap<String, Vec<String>>,
+    pub folder_colors: HashMap<String, String>,
+    pub expanded_folders: Option<Vec<String>>,
+    pub page_favorites: Vec<String>,
+    pub recent_pages: Vec<String>,
+    pub last_opened_at: HashMap<String, u64>,
+    pub last_editor_path: Option<String>,
+    pub last_right_pane_path: Option<String>,
+}
+
+impl From<&crate::workspace_config::WorkspaceConfig> for NavigationPathsDto {
+    fn from(config: &crate::workspace_config::WorkspaceConfig) -> Self {
+        Self {
+            journal_folder: config.journal_folder.clone(),
+            folder_page_sort: config.folder_page_sort.clone(),
+            manual_page_order: config.manual_page_order.clone(),
+            folder_colors: config.folder_colors.clone(),
+            expanded_folders: config.expanded_folders.clone(),
+            page_favorites: config.page_favorites.clone(),
+            recent_pages: config.recent_pages.clone(),
+            last_opened_at: config.last_opened_at.clone(),
+            last_editor_path: config.last_editor_path.clone(),
+            last_right_pane_path: config.last_right_pane_path.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WorkspaceStateDto {
     pub root: String,
-    pub journal_folder: String,
+    #[serde(flatten)]
+    pub navigation: NavigationPathsDto,
     pub media_folder: String,
     pub journal_right_pane_continuous_scrolling: bool,
     pub pages: Vec<PageSummaryDto>,
@@ -36,27 +69,18 @@ pub struct WorkspaceStateDto {
     pub task_state_colors: HashMap<String, String>,
     pub task_done_sound_enabled: bool,
     pub default_page_sort: String,
-    pub folder_page_sort: HashMap<String, String>,
-    pub manual_page_order: HashMap<String, Vec<String>>,
-    pub folder_colors: HashMap<String, String>,
-    pub expanded_folders: Option<Vec<String>>,
-    pub page_favorites: Vec<String>,
-    pub recent_pages: Vec<String>,
-    pub last_opened_at: HashMap<String, u64>,
     pub navigation_layout: NavigationLayoutConfig,
     pub task_overview: TaskOverviewConfig,
     pub backlink_view: BacklinkViewConfig,
     pub slash_command_sort: String,
     pub slash_command_usage: HashMap<String, u64>,
     pub theme_mode: String,
-    pub last_editor_path: Option<String>,
-    pub last_right_pane_path: Option<String>,
 }
 
 pub fn workspace_state(workspace: &WorkspaceState) -> WorkspaceStateDto {
     WorkspaceStateDto {
+        navigation: (&workspace.config).into(),
         root: workspace.root.to_string_lossy().to_string(),
-        journal_folder: workspace.config.journal_folder.clone(),
         media_folder: workspace.config.media_folder.clone(),
         journal_right_pane_continuous_scrolling: workspace
             .config
@@ -68,21 +92,12 @@ pub fn workspace_state(workspace: &WorkspaceState) -> WorkspaceStateDto {
         task_state_colors: workspace.config.task_state_colors.clone(),
         task_done_sound_enabled: workspace.config.task_done_sound_enabled,
         default_page_sort: workspace.config.default_page_sort.clone(),
-        folder_page_sort: workspace.config.folder_page_sort.clone(),
-        manual_page_order: workspace.config.manual_page_order.clone(),
-        folder_colors: workspace.config.folder_colors.clone(),
-        expanded_folders: workspace.config.expanded_folders.clone(),
-        page_favorites: workspace.config.page_favorites.clone(),
-        recent_pages: workspace.config.recent_pages.clone(),
-        last_opened_at: workspace.config.last_opened_at.clone(),
         navigation_layout: workspace.config.navigation_layout.clone(),
         task_overview: workspace.config.task_overview.clone(),
         backlink_view: workspace.config.backlink_view.clone(),
         slash_command_sort: workspace.config.slash_command_sort.clone(),
         slash_command_usage: workspace.config.slash_command_usage.clone(),
         theme_mode: workspace.config.theme_mode.clone(),
-        last_editor_path: workspace.config.last_editor_path.clone(),
-        last_right_pane_path: workspace.config.last_right_pane_path.clone(),
     }
 }
 
@@ -105,6 +120,8 @@ pub struct CreateFolderResultDto {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeletePageResultDto {
+    pub navigation: NavigationPathsDto,
+    pub warning: Option<crate::app_error::AppError>,
     pub deleted_path: String,
     pub pages: Vec<PageSummaryDto>,
     pub folders: Vec<String>,
@@ -114,6 +131,8 @@ pub struct DeletePageResultDto {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeleteFolderResultDto {
+    pub navigation: NavigationPathsDto,
+    pub warning: Option<crate::app_error::AppError>,
     pub deleted_path: String,
     pub deleted_page_paths: Vec<String>,
     pub pages: Vec<PageSummaryDto>,
@@ -132,6 +151,7 @@ pub struct LinkUpdateDto {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MovePageResultDto {
+    pub navigation: NavigationPathsDto,
     pub old_path: String,
     pub page: PageSummaryDto,
     pub pages: Vec<PageSummaryDto>,
@@ -146,6 +166,7 @@ pub type RenamePageResultDto = MovePageResultDto;
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenameFolderResultDto {
+    pub navigation: NavigationPathsDto,
     pub old_path: String,
     pub new_path: String,
     pub pages: Vec<PageSummaryDto>,

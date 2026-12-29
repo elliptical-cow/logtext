@@ -435,12 +435,6 @@
     const deletedPath = await workspaceStore.deletePage(path);
     if (!deletedPath) return false;
     await updateOpenPages((candidate) => candidate === deletedPath ? null : candidate);
-
-    persistNavigation(
-      $workspaceStore.pageFavorites.filter((favoritePath) => favoritePath !== deletedPath),
-      $workspaceStore.recentPages.filter((recentPath) => recentPath !== deletedPath),
-    );
-    persistManualPageOrder(removePathFromManualOrder($workspaceStore.manualPageOrder, deletedPath));
     return true;
   }
 
@@ -969,26 +963,18 @@
       const result = await action();
       if (!result) return false;
 
-      const { oldPath, rewrittenPaths, warning } = result;
+      const { oldPath, rewrittenPaths } = result;
       const newPath = "page" in result ? result.page.path : result.newPath;
       const mapPath = (path: string) => "page" in result
         ? (path === oldPath ? newPath : path)
         : remapPathInsideFolder(path, oldPath, newPath);
-      if ("page" in result) {
-        const remapOrder = parentFolderPath(oldPath) === parentFolderPath(newPath)
-          ? remapManualPageOrderPath
-          : movePathBetweenManualOrderFolders;
-        persistManualPageOrder(remapOrder($workspaceStore.manualPageOrder, oldPath, newPath));
-      } else {
-        persistManualPageOrder(remapManualPageOrderFolder($workspaceStore.manualPageOrder, oldPath, newPath));
+      if (!("page" in result)) {
         setExpandedFolders(new Set([...expandedFolders].map(mapPath)), false);
       }
-      persistNavigation($workspaceStore.pageFavorites.map(mapPath), $workspaceStore.recentPages.map(mapPath));
       const folder = "page" in result ? parentFolderPath(newPath) : newPath;
       if (folder) openFolder(folder);
 
       await updateOpenPages(mapPath, rewrittenPaths);
-      if (warning) showPopupError(warning.message, warning.detail ?? null);
       return true;
     });
   }
@@ -1010,22 +996,6 @@
     const result = await workspaceStore.deleteFolder(path);
     if (!result) return false;
     await updateOpenPages((candidate) => pathIsInsideFolder(candidate, result.deletedPath) ? null : candidate);
-    persistNavigation(
-      $workspaceStore.pageFavorites.filter(
-        (favoritePath) =>
-          !result.deletedPagePaths.some((deletedPath) => deletedPath === favoritePath),
-      ),
-      $workspaceStore.recentPages.filter(
-        (recentPath) =>
-          !result.deletedPagePaths.some((deletedPath) => deletedPath === recentPath),
-      ),
-    );
-    persistManualPageOrder(
-      removePathFromManualOrder(
-        removeFolderFromManualOrder($workspaceStore.manualPageOrder, result.deletedPath),
-        result.deletedPath,
-      ),
-    );
     setExpandedFolders(
       new Set([...expandedFolders].filter((folderPath) => !pathIsInsideFolder(folderPath, result.deletedPath))),
       false,
@@ -1482,91 +1452,6 @@
       ...manualPageOrder,
       [parentPath]: [...existing, path],
     };
-  }
-
-  function removePathFromManualOrder(manualPageOrder: Record<string, string[]>, path: string) {
-    const next: Record<string, string[]> = {};
-
-    for (const [folderPath, childPaths] of Object.entries(manualPageOrder)) {
-      const remaining = childPaths.filter(
-        (childPath) => childPath.toLowerCase() !== path.toLowerCase(),
-      );
-      if (remaining.length > 0) {
-        next[folderPath] = remaining;
-      }
-    }
-
-    return next;
-  }
-
-  function removeFolderFromManualOrder(manualPageOrder: Record<string, string[]>, folder: string) {
-    const next: Record<string, string[]> = {};
-
-    for (const [folderPath, childPaths] of Object.entries(manualPageOrder)) {
-      if (pathIsInsideFolder(folderPath, folder)) {
-        continue;
-      }
-
-      const remaining = childPaths.filter((childPath) => !pathIsInsideFolder(childPath, folder));
-      if (remaining.length > 0) {
-        next[folderPath] = remaining;
-      }
-    }
-
-    return next;
-  }
-
-  function remapManualPageOrderPath(
-    manualPageOrder: Record<string, string[]>,
-    oldPath: string,
-    newPath: string,
-  ) {
-    const next: Record<string, string[]> = {};
-
-    for (const [folderPath, childPaths] of Object.entries(manualPageOrder)) {
-      next[folderPath] = childPaths.map((childPath) =>
-        childPath.toLowerCase() === oldPath.toLowerCase() ? newPath : childPath,
-      );
-    }
-
-    return next;
-  }
-
-  function movePathBetweenManualOrderFolders(
-    manualPageOrder: Record<string, string[]>,
-    oldPath: string,
-    newPath: string,
-  ) {
-    const next = removePathFromManualOrder(manualPageOrder, oldPath);
-    const newParentPath = parentFolderPath(newPath);
-    const targetOrder = next[newParentPath];
-
-    if (!targetOrder) {
-      return next;
-    }
-
-    return {
-      ...next,
-      [newParentPath]: [...targetOrder, newPath],
-    };
-  }
-
-  function remapManualPageOrderFolder(
-    manualPageOrder: Record<string, string[]>,
-    oldFolder: string,
-    newFolder: string,
-  ) {
-    const next: Record<string, string[]> = {};
-
-    for (const [folderPath, childPaths] of Object.entries(manualPageOrder)) {
-      const remappedFolderPath = remapPathInsideFolder(folderPath, oldFolder, newFolder);
-      const remappedChildPaths = childPaths.map((childPath) =>
-        remapPathInsideFolder(childPath, oldFolder, newFolder),
-      );
-      next[remappedFolderPath] = remappedChildPaths;
-    }
-
-    return next;
   }
 
   function parentFolderPath(path: string) {

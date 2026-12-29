@@ -22,6 +22,7 @@ use crate::workspace::paths::{
     page_key_from_link_target, page_key_from_relative_path, workspace_write_path,
 };
 use crate::workspace::scanner::scan_workspace_excluding;
+use crate::workspace_config::{save_workspace_config, WorkspaceConfig};
 use crate::workspace_index::reindex_workspace;
 
 struct LinkRewrite {
@@ -164,6 +165,7 @@ pub(crate) fn delete_page_in_workspace(
         return Err(page_not_found(&resolved_path));
     }
 
+    let config = prepare_config(workspace, &resolved_path, None, false)?;
     fs::remove_file(&absolute_path).map_err(|error| {
         AppError::io(
             "The page could not be deleted. Check its permissions and try again.",
@@ -172,9 +174,12 @@ pub(crate) fn delete_page_in_workspace(
     })?;
 
     workspace.remove_indexed_page(&resolved_path);
-    refresh_workspace_folders(workspace)?;
+    let folder_error = refresh_workspace_folders(workspace).err();
+    let warning = apply_config(workspace, config).or(folder_error);
 
     Ok(DeletePageResultDto {
+        navigation: (&workspace.config).into(),
+        warning,
         deleted_path: resolved_path,
         pages: page_summaries(&workspace.pages),
         folders: workspace.folders.clone(),
@@ -211,6 +216,7 @@ pub(crate) fn delete_folder_in_workspace(
         ));
     }
 
+    let config = prepare_config(workspace, &folder, None, true)?;
     fs::remove_dir(&absolute_path).map_err(|error| {
         AppError::io(
             "The folder could not be deleted. Check its permissions and try again.",
@@ -218,9 +224,12 @@ pub(crate) fn delete_folder_in_workspace(
         )
     })?;
 
-    reindex_after_file_operation(workspace)?;
+    let index_error = reindex_after_file_operation(workspace).err();
+    let warning = apply_config(workspace, config).or(index_error);
 
     Ok(DeleteFolderResultDto {
+        navigation: (&workspace.config).into(),
+        warning,
         deleted_path: folder,
         deleted_page_paths: Vec::new(),
         pages: page_summaries(&workspace.pages),
@@ -250,6 +259,14 @@ pub(crate) fn move_page_in_workspace(
         format!("{target_folder}/{file_name}")
     };
 
+    move_page_to_path(workspace, resolved_path, target_path)
+}
+
+fn move_page_to_path(
+    workspace: &mut WorkspaceState,
+    resolved_path: String,
+    target_path: String,
+) -> AppResult<MovePageResultDto> {
     if resolved_path == target_path {
         let page = workspace
             .pages
@@ -257,6 +274,7 @@ pub(crate) fn move_page_in_workspace(
             .ok_or_else(|| page_not_found(&resolved_path))?
             .clone();
         return Ok(MovePageResultDto {
+            navigation: (&workspace.config).into(),
             old_path: resolved_path,
             page: page_summary(page),
             pages: page_summaries(&workspace.pages),
@@ -295,6 +313,7 @@ pub(crate) fn move_page_in_workspace(
         &resolved_path,
         &target_path,
     )?;
+    let config = prepare_config(workspace, &resolved_path, Some(&target_path), false)?;
     if let Some(parent) = target_absolute_path.parent() {
         fs::create_dir_all(parent).map_err(|error| {
             AppError::io(
@@ -324,9 +343,10 @@ pub(crate) fn move_page_in_workspace(
             )
         })?;
     let mut links = rewrite_links_to_targets_with_recovery(workspace, plan);
-    if let Err(error) = refresh_workspace_folders(workspace) {
-        links.warning = Some(error);
-    }
+    let folder_error = refresh_workspace_folders(workspace).err();
+    links.warning = apply_config(workspace, config)
+        .or(links.warning)
+        .or(folder_error);
     let page = workspace
         .pages
         .get_by_path(&target_path)
@@ -334,6 +354,7 @@ pub(crate) fn move_page_in_workspace(
         .unwrap_or(page);
 
     Ok(MovePageResultDto {
+        navigation: (&workspace.config).into(),
         old_path: resolved_path,
         page: page_summary(page),
         pages: page_summaries(&workspace.pages),
@@ -386,85 +407,7 @@ pub(crate) fn rename_page_in_workspace(
         .ok_or_else(|| page_not_found(&path))?;
     let target_path = renamed_page_path(&resolved_path, &new_name)?;
 
-    if resolved_path == target_path {
-        let page = workspace
-            .pages
-            .get_by_path(&resolved_path)
-            .ok_or_else(|| page_not_found(&resolved_path))?
-            .clone();
-        return Ok(RenamePageResultDto {
-            old_path: resolved_path,
-            page: page_summary(page),
-            pages: page_summaries(&workspace.pages),
-            folders: workspace.folders.clone(),
-            diagnostics: workspace.pages.collision_diagnostics(),
-            links: LinkUpdateDto::default(),
-        });
-    }
-
-    ensure_valid_journal_page_target(workspace, &target_path)?;
-    ensure_page_outside_media_folder(workspace, &target_path)?;
-
-    let source_key = page_key_from_relative_path(&resolved_path)
-        .ok_or_else(|| invalid_page_path(&resolved_path))?;
-    ensure_page_target_available(&workspace.pages, &target_path, Some(&resolved_path))?;
-
-    let source_absolute_path = workspace_write_path(&workspace.root, &resolved_path)
-        .ok_or_else(|| invalid_page_path(&resolved_path))?;
-    let target_absolute_path = workspace_write_path(&workspace.root, &target_path)
-        .ok_or_else(|| invalid_page_path(&target_path))?;
-
-    if !source_absolute_path.is_file() {
-        return Err(page_not_found(&resolved_path));
-    }
-
-    let content = fs::read_to_string(&source_absolute_path).map_err(|error| {
-        AppError::io(
-            "The page could not be read before renaming it. Check its permissions and try again.",
-            format!("Failed to read page '{}': {error}", resolved_path),
-        )
-    })?;
-    check_writable(&source_absolute_path, &resolved_path)?;
-    let plan = prepare_link_rewrites(
-        workspace,
-        &[(source_key, target_path.clone())],
-        &resolved_path,
-        &target_path,
-    )?;
-    rename_without_overwrite(&source_absolute_path, &target_absolute_path).map_err(|error| {
-        AppError::io(
-            "The page could not be renamed. Check the folder permissions and try again.",
-            format!("Failed to rename page '{resolved_path}' to '{target_path}': {error}"),
-        )
-    })?;
-
-    workspace.remove_indexed_page(&resolved_path);
-    let page = workspace
-        .index_page_content(target_path.clone(), content)
-        .ok_or_else(|| {
-            AppError::internal(
-                "The page was renamed, but Logtext could not update the workspace index. Refresh the workspace.",
-                format!("Failed to index renamed page '{target_path}'"),
-            )
-        })?;
-    let mut links = rewrite_links_to_targets_with_recovery(workspace, plan);
-    if let Err(error) = refresh_workspace_folders(workspace) {
-        links.warning = Some(error);
-    }
-    let page = workspace
-        .pages
-        .get_by_path(&target_path)
-        .cloned()
-        .unwrap_or(page);
-
-    Ok(RenamePageResultDto {
-        old_path: resolved_path,
-        page: page_summary(page),
-        pages: page_summaries(&workspace.pages),
-        folders: workspace.folders.clone(),
-        diagnostics: workspace.pages.collision_diagnostics(),
-        links,
-    })
+    move_page_to_path(workspace, resolved_path, target_path)
 }
 
 pub(crate) fn rename_folder_in_workspace(
@@ -485,6 +428,7 @@ fn move_folder_to_path(
 ) -> AppResult<RenameFolderResultDto> {
     if old_folder == new_folder {
         return Ok(RenameFolderResultDto {
+            navigation: (&workspace.config).into(),
             old_path: old_folder,
             new_path: new_folder,
             pages: page_summaries(&workspace.pages),
@@ -543,6 +487,7 @@ fn move_folder_to_path(
         check_writable(&path, &page.path)?;
     }
     let plan = prepare_link_rewrites(workspace, &target_rewrites, &old_folder, &new_folder)?;
+    let config = prepare_config(workspace, &old_folder, Some(&new_folder), true)?;
     if let Some(parent) = new_absolute_path.parent() {
         fs::create_dir_all(parent).map_err(|error| {
             AppError::io(
@@ -562,7 +507,7 @@ fn move_folder_to_path(
         )
     })?;
 
-    let links = match reindex_after_file_operation(workspace) {
+    let mut links = match reindex_after_file_operation(workspace) {
         Ok(()) => rewrite_links_to_targets_with_recovery(workspace, plan),
         Err(error) => LinkUpdateDto {
             warning: Some(error),
@@ -570,7 +515,9 @@ fn move_folder_to_path(
         },
     };
 
+    links.warning = apply_config(workspace, config).or(links.warning);
     Ok(RenameFolderResultDto {
+        navigation: (&workspace.config).into(),
         old_path: old_folder,
         new_path: new_folder,
         pages: page_summaries(&workspace.pages),
@@ -619,6 +566,38 @@ fn refresh_workspace_folders(workspace: &mut WorkspaceState) -> AppResult<()> {
         })?
         .folders;
     Ok(())
+}
+
+fn prepare_config(
+    workspace: &WorkspaceState,
+    old: &str,
+    new: Option<&str>,
+    folder: bool,
+) -> AppResult<Option<WorkspaceConfig>> {
+    let next = workspace
+        .config
+        .remap_paths(old, new, folder)
+        .map_err(AppError::invalid_path)?;
+    if next == workspace.config {
+        return Ok(None);
+    }
+    let path = workspace_write_path(&workspace.root, ".config")
+        .ok_or_else(|| invalid_page_path(".config"))?;
+    if path.exists() {
+        check_writable(&path, ".config")?;
+    }
+    Ok(Some(next))
+}
+
+fn apply_config(
+    workspace: &mut WorkspaceState,
+    config: Option<WorkspaceConfig>,
+) -> Option<AppError> {
+    let config = config?;
+    workspace.config = config;
+    save_workspace_config(&workspace.root, &workspace.config).err().map(|error| {
+        AppError::io("The file operation completed, but the updated paths could not be saved in .config.", error)
+    })
 }
 
 fn check_writable(path: &Path, relative_path: &str) -> AppResult<()> {
@@ -976,7 +955,6 @@ mod tests {
     use crate::content_snapshot::ContentSnapshot;
     use crate::index::backlink_index::BacklinkIndex;
     use crate::index::page_index::PageIndex;
-    use crate::workspace_config::WorkspaceConfig;
 
     static TEMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -1074,6 +1052,157 @@ mod tests {
         assert!(root.join("daily/logs/2026-08-09.md").is_file());
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn renaming_journal_parent_keeps_existing_daily_pages_reachable() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = WorkspaceState {
+            root: dir.path().to_path_buf(),
+            config: WorkspaceConfig {
+                journal_folder: "daily/logs".into(),
+                ..WorkspaceConfig::default()
+            },
+            folders: Vec::new(),
+            pages: PageIndex::default(),
+            backlinks: BacklinkIndex::default(),
+            contents: ContentSnapshot::default(),
+        };
+        crate::workspace_config::save_workspace_config(&workspace.root, &workspace.config).unwrap();
+        create_page_in_workspace(&mut workspace, "daily/logs/2026-08-09".into()).unwrap();
+        rename_folder_in_workspace(&mut workspace, "daily".into(), "notes".into()).unwrap();
+        let persisted =
+            crate::workspace_config::load_or_create_workspace_config(&workspace.root).unwrap();
+        let journal_path = format!("{}/2026-08-09.md", persisted.journal_folder);
+        assert!(workspace.root.join("notes/logs/2026-08-09.md").is_file());
+        assert_eq!(workspace.config.journal_folder, persisted.journal_folder);
+        assert_eq!(journal_path, "notes/logs/2026-08-09.md");
+        let result =
+            move_folder_in_workspace(&mut workspace, "notes/logs".into(), "archive".into())
+                .unwrap();
+        assert_eq!(result.navigation.journal_folder, "archive/logs");
+        assert!(result.links.warning.is_none());
+        let persisted =
+            crate::workspace_config::load_or_create_workspace_config(&workspace.root).unwrap();
+        assert_eq!(persisted.journal_folder, "archive/logs");
+        assert!(workspace.root.join("archive/logs/2026-08-09.md").is_file());
+        assert!(create_page_in_workspace(&mut workspace, "archive/logs/notes".into()).is_err());
+        assert!(create_page_in_workspace(&mut workspace, "archive/logs/2026-08-10".into()).is_ok());
+        assert!(!workspace.root.join("daily").exists());
+    }
+
+    #[test]
+    fn folder_and_page_changes_persist_navigation_paths_and_cleanup() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = WorkspaceState {
+            root: dir.path().to_path_buf(),
+            config: WorkspaceConfig::default(),
+            folders: Vec::new(),
+            pages: PageIndex::default(),
+            backlinks: BacklinkIndex::default(),
+            contents: ContentSnapshot::default(),
+        };
+        let old_page = "work/note.md";
+        create_page_in_workspace(&mut workspace, old_page.into()).unwrap();
+        create_page_in_workspace(&mut workspace, "archive/other.md".into()).unwrap();
+        let config = &mut workspace.config;
+        config.folder_colors.insert("work".into(), "red".into());
+        config
+            .folder_page_sort
+            .insert("work".into(), "opened-desc".into());
+        config.expanded_folders = Some(vec!["work".into(), "workbench".into()]);
+        config.page_favorites = vec![old_page.into()];
+        config.recent_pages = vec![old_page.into()];
+        config.last_opened_at.insert(old_page.into(), 42);
+        config.last_editor_path = Some(old_page.into());
+        config.last_right_pane_path = Some(old_page.into());
+        config
+            .manual_page_order
+            .insert("".into(), vec!["work".into(), "archive".into()]);
+        config
+            .manual_page_order
+            .insert("work".into(), vec![old_page.into()]);
+        config
+            .manual_page_order
+            .insert("archive".into(), vec!["archive/other.md".into()]);
+        save_workspace_config(&workspace.root, config).unwrap();
+
+        let result =
+            move_folder_in_workspace(&mut workspace, "work".into(), "archive".into()).unwrap();
+        let paths = result.navigation;
+        assert_eq!(paths.folder_colors["archive/work"], "red");
+        assert_eq!(paths.folder_page_sort["archive/work"], "opened-desc");
+        assert_eq!(
+            paths.expanded_folders.unwrap(),
+            ["archive/work", "workbench"]
+        );
+        assert_eq!(paths.manual_page_order[""], ["archive"]);
+        assert_eq!(
+            paths.manual_page_order["archive"],
+            ["archive/other.md", "archive/work"]
+        );
+        assert_eq!(
+            paths.manual_page_order["archive/work"],
+            ["archive/work/note.md"]
+        );
+        assert_eq!(paths.last_opened_at["archive/work/note.md"], 42);
+        assert_eq!(
+            paths.last_editor_path.as_deref(),
+            Some("archive/work/note.md")
+        );
+        assert_eq!(
+            paths.last_right_pane_path.as_deref(),
+            Some("archive/work/note.md")
+        );
+        assert_eq!(paths.page_favorites, ["archive/work/note.md"]);
+        assert_eq!(paths.recent_pages, ["archive/work/note.md"]);
+        let renamed =
+            rename_page_in_workspace(&mut workspace, "archive/work/note.md".into(), "new".into())
+                .unwrap();
+        assert_eq!(
+            renamed.navigation.manual_page_order["archive/work"],
+            ["archive/work/new.md"]
+        );
+        delete_page_in_workspace(&mut workspace, "archive/work/new.md".into()).unwrap();
+        delete_folder_in_workspace(&mut workspace, "archive/work".into()).unwrap();
+        let persisted =
+            crate::workspace_config::load_or_create_workspace_config(&workspace.root).unwrap();
+        assert!(persisted.folder_colors.is_empty());
+        assert!(!persisted.folder_page_sort.contains_key("archive/work"));
+        assert_eq!(persisted.expanded_folders.unwrap(), ["workbench"]);
+        assert!(persisted.page_favorites.is_empty());
+        assert!(persisted.recent_pages.is_empty());
+        assert!(persisted.last_opened_at.is_empty());
+        assert!(persisted.last_editor_path.is_none());
+        assert!(persisted.last_right_pane_path.is_none());
+        assert_eq!(persisted.manual_page_order["archive"], ["archive/other.md"]);
+    }
+
+    #[test]
+    fn protected_configuration_blocks_a_journal_move_before_changing_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = WorkspaceState {
+            root: dir.path().to_path_buf(),
+            config: WorkspaceConfig::default(),
+            folders: Vec::new(),
+            pages: PageIndex::default(),
+            backlinks: BacklinkIndex::default(),
+            contents: ContentSnapshot::default(),
+        };
+        create_page_in_workspace(&mut workspace, "journal/2026-08-09".into()).unwrap();
+        save_workspace_config(&workspace.root, &workspace.config).unwrap();
+        fs::hard_link(
+            workspace.root.join(".config"),
+            workspace.root.join("copy.txt"),
+        )
+        .unwrap();
+        let error = move_folder_in_workspace(&mut workspace, "journal".into(), "archive".into())
+            .unwrap_err();
+        assert!(error.message.contains(".config"));
+        assert!(error.message.contains("hard link"));
+        assert!(workspace.root.join("journal/2026-08-09.md").is_file());
+        assert!(!workspace.root.join("archive").exists());
+        assert_eq!(workspace.config.journal_folder, "journal");
     }
 
     #[test]

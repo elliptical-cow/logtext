@@ -250,6 +250,85 @@ pub fn load_or_create_workspace_config(root: &Path) -> Result<WorkspaceConfig, S
     })
 }
 
+impl WorkspaceConfig {
+    pub(crate) fn remap_paths(
+        &self,
+        old: &str,
+        new: Option<&str>,
+        folder: bool,
+    ) -> Result<Self, String> {
+        let mut next = self.clone();
+        let map = |path: &str| {
+            if path == old {
+                return new.map(str::to_owned);
+            }
+            if folder {
+                if let Some(suffix) = path
+                    .strip_prefix(old)
+                    .filter(|suffix| suffix.starts_with('/'))
+                {
+                    return new.map(|target| format!("{target}{suffix}"));
+                }
+            }
+            Some(path.to_owned())
+        };
+        let map_list = |paths: &[String]| paths.iter().filter_map(|path| map(path)).collect();
+        if folder {
+            if let Some(journal) = map(&self.journal_folder) {
+                next.journal_folder = normalize_journal_folder(journal)?;
+                validate_workspace_folder_separation(&next.journal_folder, &self.media_folder)?;
+            }
+            next.folder_colors = remap_keys(&self.folder_colors, &map);
+            next.folder_page_sort = remap_keys(&self.folder_page_sort, &map);
+            next.expanded_folders = self.expanded_folders.as_deref().map(map_list);
+        }
+        next.page_favorites = map_list(&self.page_favorites);
+        next.recent_pages = map_list(&self.recent_pages);
+        next.last_opened_at.clear();
+        for (path, timestamp) in &self.last_opened_at {
+            if let Some(path) = map(path) {
+                let entry = next.last_opened_at.entry(path).or_default();
+                *entry = (*entry).max(*timestamp);
+            }
+        }
+        next.last_editor_path = self.last_editor_path.as_deref().and_then(map);
+        next.last_right_pane_path = self.last_right_pane_path.as_deref().and_then(map);
+
+        let moved_to = new.filter(|target| parent_folder(old) != parent_folder(target));
+        next.manual_page_order.clear();
+        for (dir, children) in &self.manual_page_order {
+            let Some(dir) = map(dir) else { continue };
+            let mut order = map_list(children);
+            if let Some(target) = moved_to {
+                order.retain(|child| child != target);
+            }
+            if !order.is_empty() {
+                next.manual_page_order.insert(dir, order);
+            }
+        }
+        if let Some(target) = moved_to {
+            if let Some(order) = next.manual_page_order.get_mut(parent_folder(target)) {
+                order.push(target.to_owned());
+            }
+        }
+        Ok(next)
+    }
+}
+
+fn parent_folder(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+fn remap_keys<T: Clone>(
+    entries: &HashMap<String, T>,
+    map: &impl Fn(&str) -> Option<String>,
+) -> HashMap<String, T> {
+    entries
+        .iter()
+        .filter_map(|(path, value)| map(path).map(|key| (key, value.clone())))
+        .collect()
+}
+
 pub fn save_workspace_config(root: &Path, config: &WorkspaceConfig) -> Result<(), String> {
     let path = crate::workspace::paths::workspace_write_path(root, ".config")
         .ok_or("Invalid workspace .config path")?;
