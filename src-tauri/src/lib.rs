@@ -34,6 +34,8 @@ use tauri::{
     AppHandle, Emitter, Runtime,
 };
 
+const APPLICATION_CLOSE_REQUESTED: &str = "application-close-requested";
+const MENU_QUIT: &str = "app.quit";
 const MENU_OPEN_WORKSPACE: &str = "file.open_workspace";
 const MENU_NEW_FILE: &str = "file.new_file";
 const MENU_CLOSE_WORKSPACE: &str = "file.close_workspace";
@@ -221,11 +223,12 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let _ = window.emit("application-close-requested", ());
+                let _ = window.emit(APPLICATION_CLOSE_REQUESTED, ());
             }
         })
         .on_menu_event(|app, event| {
             let event_name = match event.id().as_ref() {
+                MENU_QUIT => Some(APPLICATION_CLOSE_REQUESTED),
                 MENU_OPEN_WORKSPACE => Some("menu-open-workspace"),
                 MENU_NEW_FILE => Some("menu-new-file"),
                 MENU_CLOSE_WORKSPACE => Some("menu-close-workspace"),
@@ -326,7 +329,7 @@ pub fn run() {
             } = event
             {
                 api.prevent_exit();
-                let _ = app.emit("application-close-requested", ());
+                let _ = app.emit(APPLICATION_CLOSE_REQUESTED, ());
             }
         });
 }
@@ -339,12 +342,41 @@ fn exit_application(app: AppHandle) {
 fn build_app_menu(handle: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::default(handle)?;
     ensure_file_menu(handle, &menu)?;
+    install_quit_item(handle, &menu)?;
     ensure_edit_menu(handle, &menu)?;
     ensure_preferences_menu(handle, &menu)?;
     ensure_go_menu(handle, &menu)?;
     ensure_view_menu(handle, &menu)?;
     ensure_help_menu(handle, &menu)?;
     Ok(menu)
+}
+
+fn install_quit_item<R: Runtime>(handle: &AppHandle<R>, menu: &Menu<R>) -> tauri::Result<()> {
+    let label = if cfg!(target_os = "macos") {
+        &handle.package_info().name
+    } else {
+        "File"
+    };
+    let submenu = find_submenu(menu, label)?
+        .ok_or_else(|| std::io::Error::other("Missing application quit menu"))?;
+    // Tauri's default menu ends with a native Quit on macOS and Windows.
+    // Its OS action bypasses our asynchronous save handler.
+    let text = if cfg!(any(target_os = "macos", windows)) {
+        let items = submenu.items()?;
+        let native_quit = items
+            .last()
+            .and_then(MenuItemKind::as_predefined_menuitem)
+            .ok_or_else(|| std::io::Error::other("Missing native quit item"))?;
+        let text = native_quit.text()?;
+        submenu.remove(native_quit)?;
+        text
+    } else {
+        "Quit Logtext".to_owned()
+    };
+    let quit = MenuItemBuilder::with_id(MENU_QUIT, text)
+        .accelerator("CmdOrCtrl+Q")
+        .build(handle)?;
+    submenu.append(&quit)
 }
 
 fn ensure_go_menu<R: Runtime>(handle: &AppHandle<R>, menu: &Menu<R>) -> tauri::Result<()> {
