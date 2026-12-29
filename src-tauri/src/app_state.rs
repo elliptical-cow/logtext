@@ -33,6 +33,13 @@ pub struct WorkspaceState {
 }
 
 impl WorkspaceState {
+    pub fn check_root(&self, expected: Option<&str>) -> Result<(), String> {
+        if expected.is_some_and(|root| self.root.to_string_lossy() != root) {
+            return Err("Workspace changed before the page operation could complete".into());
+        }
+        Ok(())
+    }
+
     pub fn index_page_content(&mut self, path: String, content: String) -> Option<Page> {
         let modified_at = resolve_workspace_relative_path(&self.root, &path)
             .and_then(|absolute_path| file_modified_at_millis(&absolute_path).ok())

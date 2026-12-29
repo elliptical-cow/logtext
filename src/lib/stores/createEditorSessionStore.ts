@@ -85,6 +85,7 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingSave = false;
   let pendingImmediateSave = false;
+  let activeSave: Promise<boolean> | null = null;
   let openSequence = 0;
   const navigationHistory = createNavigationHistory();
 
@@ -190,6 +191,19 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
     }
   }
 
+  async function flush() {
+    while (currentState.saving || currentState.dirty) {
+      if (currentState.conflict || currentState.loading) {
+        return false;
+      }
+      const saved = await (currentState.saving ? activeSave : save());
+      if (!saved) {
+        return false;
+      }
+    }
+    return !currentState.loading && !currentState.conflict;
+  }
+
   async function save(contentOverride?: string, immediate = true) {
     if (contentOverride !== undefined) {
       update((value) => ({
@@ -220,18 +234,30 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
       return false;
     }
 
-    const savePath = state.path;
-    const savedContent = state.content;
+    activeSave = saveSnapshot(state.path, state.content, state.modifiedAt, state.contentHash);
+    return activeSave;
+  }
+
+  async function saveSnapshot(
+    savePath: string,
+    savedContent: string,
+    modifiedAt: string,
+    contentHash: string,
+  ) {
+    const requestId = openSequence;
     update((value) => ({ ...value, saving: true, error: null }));
 
     try {
       const result = await dependencies.savePage(
         savePath,
         savedContent,
-        state.modifiedAt,
-        state.contentHash,
+        modifiedAt,
+        contentHash,
       );
 
+      if (requestId !== openSequence) {
+        return false;
+      }
       if (result.status === "saved") {
         let needsFollowUpSave = false;
 
@@ -296,6 +322,9 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
       pendingImmediateSave = false;
       return false;
     } catch (error) {
+      if (requestId !== openSequence) {
+        return false;
+      }
       update((value) => {
         if (value.path !== savePath) {
           return value;
@@ -521,11 +550,13 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
       return true;
     },
     save,
+    flush,
     clear() {
       clearSaveTimer();
       pendingSave = false;
       pendingImmediateSave = false;
       openSequence += 1;
+      activeSave = null;
       navigationHistory.clear();
       set(initialState);
     },
@@ -538,6 +569,7 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
       pendingSave = false;
       pendingImmediateSave = false;
       openSequence += 1;
+      activeSave = null;
       navigationHistory.clear();
       set(initialState);
     },

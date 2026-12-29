@@ -168,9 +168,11 @@ pub fn rename_folder(
 pub fn open_page(
     path: String,
     read_only: Option<bool>,
+    expected_workspace_root: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<PageContentDto, String> {
     state.with_workspace_mut(|workspace| {
+        workspace.check_root(expected_workspace_root.as_deref())?;
         open_page_in_workspace(workspace, path, read_only.unwrap_or(false))
     })?
 }
@@ -264,9 +266,11 @@ pub fn save_page(
     content: String,
     expected_modified_at: String,
     expected_content_hash: String,
+    expected_workspace_root: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<SavePageResultDto, String> {
     state.with_workspace_mut(|workspace| {
+        workspace.check_root(expected_workspace_root.as_deref())?;
         save_page_in_workspace(
             workspace,
             &path,
@@ -313,6 +317,15 @@ mod tests {
         #[serde(rename = "changedAt")]
         changed_at: String,
         expected: String,
+    }
+
+    #[test]
+    fn rejects_a_page_operation_from_a_different_workspace() {
+        let root = temp_workspace();
+        let workspace = test_workspace_state(root.clone(), PageIndex::default());
+        assert!(workspace.check_root(Some("other")).is_err());
+        assert!(workspace.check_root(root.to_str()).is_ok());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

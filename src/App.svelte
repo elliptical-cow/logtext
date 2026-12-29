@@ -20,7 +20,7 @@
     commandForKeyboardEvent,
     type CommandId,
   } from "./lib/appCommands";
-  import { setupCoreEvents } from "./lib/coreEvents";
+  import { setupCoreEvents, workspaceTransition } from "./lib/coreEvents";
   import { trapDialogFocus } from "./lib/dialogFocus";
   import {
     activeFocusRegion,
@@ -198,6 +198,9 @@
   }
 
   function handleKeyboardCommand(event: KeyboardEvent) {
+    if ($workspaceTransition) {
+      return;
+    }
     const command = commandForKeyboardEvent(event);
     if (!command) {
       return;
@@ -743,6 +746,7 @@
   <main class="welcome-screen" aria-busy="true" aria-label="Loading Logtext"></main>
 {:else}
   <main
+    inert={$workspaceTransition}
     class:resizing={activeResize !== null}
     class="app-shell"
     style:grid-template-columns={gridTemplateColumns}

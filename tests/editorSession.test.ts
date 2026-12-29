@@ -157,6 +157,62 @@ test("saves after the editor has already reported the same content as changed", 
   assert.equal(get(store).contentHash, "h2");
 });
 
+test("a save from a cleared workspace cannot change the same page in the next session", async () => {
+  let resolveSave!: (result: SavePageResult) => void;
+  const saving = new Promise<SavePageResult>((resolve) => {
+    resolveSave = resolve;
+  });
+  let disk = page("old workspace", "old");
+  const store = createEditorSessionStore({
+    openPage: async () => disk,
+    savePage: async () => saving,
+    refreshRightPane: async () => {},
+    autoSaveDelayMs: 10000,
+  });
+  await store.open("Inbox.md");
+  const pending = store.save("old draft");
+  store.clear();
+  disk = page("new workspace", "new");
+  await store.open("Inbox.md");
+  resolveSave({ status: "saved", path: "Inbox.md", contentHash: "old-save", modifiedAt: "m1" });
+  await pending;
+  assert.equal(get(store).contentHash, "new");
+  assert.equal(get(store).content, "new workspace");
+  assert.equal(get(store).dirty, false);
+});
+
+test("flush waits for an in-flight save and saves the newest draft before leaving", async () => {
+  let resolveFirst!: (result: SavePageResult) => void;
+  const first = new Promise<SavePageResult>((resolve) => {
+    resolveFirst = resolve;
+  });
+  const writes: string[] = [];
+  const store = savingStore(async (path, content) => {
+    writes.push(content);
+    if (writes.length === 1) return first;
+    return { status: "saved", path, contentHash: "h2", modifiedAt: "m2" };
+  });
+  await store.open("Inbox.md");
+  const saving = store.save("first");
+  store.setContent("latest");
+  const flushed = store.flush();
+  resolveFirst({ status: "saved", path: "Inbox.md", contentHash: "h1", modifiedAt: "m1" });
+  assert.equal(await flushed, true);
+  await saving;
+  assert.deepEqual(writes, ["first", "latest"]);
+  assert.equal(get(store).dirty, false);
+  assert.equal(get(store).saving, false);
+});
+
+test("flush refuses to leave a conflicted page or a failed save", async () => {
+  const store = savingStore(async () => { throw new Error("disk unavailable"); });
+  await store.open("Inbox.md");
+  store.setContent("draft");
+  assert.equal(await store.flush(), false);
+  assert.equal(get(store).content, "draft");
+  assert.equal(get(store).dirty, true);
+});
+
 test("queues a follow-up autosave when content changes during an in-flight save", async () => {
   let resolveFirstSave: (result: SavePageResult) => void = () => {};
   const saveCalls: string[] = [];

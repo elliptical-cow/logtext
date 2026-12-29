@@ -8,6 +8,7 @@
 
 import {
   closeWorkspace,
+  exitApplication,
   onCoreEvent,
   updateEditorModeMenuLabel,
   updateFormattedCopyMenuEnabled,
@@ -18,13 +19,14 @@ import {
   updateThemeMenuLabel,
 } from "./api";
 import { confirm as confirmDialog, message, open } from "@tauri-apps/plugin-dialog";
-import { get } from "svelte/store";
+import { get, writable } from "svelte/store";
 import { runUserAction } from "./stores/appErrors.js";
 import { collapseLevelFromShortcut } from "./keyboardShortcuts";
 import { appUndoStore } from "./stores/appUndo";
 import { editorSessionStore } from "./stores/editorSession";
 import { editorModeStore } from "./stores/editorMode";
 import { mainViewStore } from "./stores/mainView";
+import { mutationOperations } from "./stores/mutationOperations";
 import { rightPaneStore } from "./stores/rightPane";
 import { taskStore } from "./stores/tasks";
 import { themeStore } from "./stores/theme";
@@ -32,6 +34,7 @@ import { workspaceStore } from "./stores/workspace";
 import { zoomStore } from "./stores/zoom";
 
 let initialized = false;
+export const workspaceTransition = writable(false);
 let undoRunning = false;
 let redoRunning = false;
 let lastUndoKeyboardAt = 0;
@@ -48,6 +51,11 @@ export async function setupCoreEvents() {
   }
 
   initialized = true;
+
+  await onCoreEvent(
+    "application-close-requested",
+    userAction("Could not close Logtext", () => finishWorkspaceAction(exitApplication)),
+  );
 
   await onCoreEvent("page-list-changed", async () => {
     if (!get(workspaceStore).root) {
@@ -130,7 +138,8 @@ export async function setupCoreEvents() {
       }
 
       await closeWorkspace();
-      clearWorkspaceUi();
+      clearWorkspaceViews();
+      workspaceStore.clear();
     }),
   );
 
@@ -593,14 +602,41 @@ async function openWorkspaceFromDialog() {
   });
 
   if (typeof selected === "string") {
-    await workspaceStore.open(selected);
+    await finishWorkspaceAction(() => workspaceStore.open(selected, clearWorkspaceViews));
   }
 }
 
-function clearWorkspaceUi() {
+async function finishWorkspaceAction(action: () => Promise<void>) {
+  if (get(workspaceTransition)) {
+    return;
+  }
+  workspaceTransition.set(true);
+  try {
+    if (get(appUndoStore).running || mutationOperations.hasPendingChanges() || get(workspaceStore).loading) {
+      await message("Wait for the current workspace operation to finish and try again.", {
+        title: "Logtext",
+        kind: "warning",
+      });
+      return;
+    }
+    if (await editorSessionStore.flush()) {
+      await action();
+    } else if (get(editorSessionStore).conflict) {
+      editorSessionStore.showConflict();
+    } else {
+      await message(get(editorSessionStore).error ?? "Wait for the current page to finish loading.", {
+        title: "Logtext",
+        kind: "warning",
+      });
+    }
+  } finally {
+    workspaceTransition.set(false);
+  }
+}
+
+function clearWorkspaceViews() {
   editorSessionStore.clear();
   rightPaneStore.clear();
-  workspaceStore.clear();
   taskStore.clear();
   appUndoStore.clear();
   mainViewStore.set("editor");

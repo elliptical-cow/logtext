@@ -125,6 +125,9 @@ export function createMutationOperations(
   const activePaths = new Set<string>();
 
   return {
+    hasPendingChanges() {
+      return activePaths.size > 0;
+    },
     async toggleCheckbox(
       path: string | null,
       line: number,

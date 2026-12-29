@@ -201,6 +201,7 @@ function storeStateFromWorkspace(workspace: WorkspaceStateDto): WorkspaceStoreSt
 function createWorkspaceStore() {
   const { subscribe, set, update } = writable<WorkspaceStoreState>(initialState);
   let currentState = initialState;
+  let generation = 0;
 
   subscribe((state) => {
     currentState = state;
@@ -209,13 +210,14 @@ function createWorkspaceStore() {
   return {
     subscribe,
     clear() {
+      generation += 1;
       set(initialState);
       themeStore.set(DEFAULT_THEME_MODE);
     },
     clearError() {
       update((state) => ({ ...state, error: null, errorDetail: null }));
     },
-    async open(path: string) {
+    async open(path: string, beforeReplace?: () => void) {
       const trimmed = path.trim();
 
       if (!trimmed) {
@@ -227,6 +229,10 @@ function createWorkspaceStore() {
 
       try {
         const workspace = await openWorkspaceCommand(trimmed);
+        if (workspace.root !== currentState.root) {
+          generation += 1;
+          beforeReplace?.();
+        }
         themeStore.set(workspace.themeMode ?? DEFAULT_THEME_MODE);
         set(storeStateFromWorkspace(workspace));
       } catch (error) {
@@ -486,10 +492,16 @@ function createWorkspaceStore() {
       }
     },
     async refreshPages() {
+      const requestGeneration = generation;
       try {
         const pages = await listPages();
-        update((state) => ({ ...state, pages, error: null }));
+        if (requestGeneration === generation) {
+          update((state) => ({ ...state, pages, error: null }));
+        }
       } catch (error) {
+        if (requestGeneration !== generation) {
+          return;
+        }
         update((state) => ({
           ...state,
           ...workspaceError(error),

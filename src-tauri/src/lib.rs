@@ -217,6 +217,12 @@ pub fn run() {
             media::workspace_media_response(context.app_handle(), request)
         })
         .menu(build_app_menu)
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.emit("application-close-requested", ());
+            }
+        })
         .on_menu_event(|app, event| {
             let event_name = match event.id().as_ref() {
                 MENU_OPEN_WORKSPACE => Some("menu-open-workspace"),
@@ -264,6 +270,7 @@ pub fn run() {
         .manage(app_state::AppState::default())
         .invoke_handler(tauri::generate_handler![
             ping,
+            exit_application,
             update_edit_menu_labels,
             update_formatted_copy_menu_enabled,
             update_theme_menu_label,
@@ -310,8 +317,22 @@ pub fn run() {
             media_cleanup::move_unused_media_to_trash,
             workspace_health::get_workspace_health
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Logtext");
+        .build(tauri::generate_context!())
+        .expect("error while building Logtext")
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested {
+                code: None, api, ..
+            } = event
+            {
+                api.prevent_exit();
+                let _ = app.emit("application-close-requested", ());
+            }
+        });
+}
+
+#[tauri::command]
+fn exit_application(app: AppHandle) {
+    app.exit(0);
 }
 
 fn build_app_menu(handle: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {

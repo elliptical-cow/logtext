@@ -137,6 +137,10 @@ export function closeWorkspace(): Promise<void> {
   return invokeTauri<void>("close_workspace");
 }
 
+export function exitApplication(): Promise<void> {
+  return invokeTauri<void>("exit_application");
+}
+
 export function listUnusedMedia(): Promise<MediaCleanupCandidate[]> {
   return invokeTauri<MediaCleanupCandidate[]>("list_unused_media");
 }
@@ -279,8 +283,12 @@ export function renameFolder(path: string, newName: string): Promise<RenameFolde
   return invokeTauri<RenameFolderResult>("rename_folder", { path, newName });
 }
 
-export function openPage(path: string, readOnly = false): Promise<PageContent> {
-  return invokeTauri<PageContent>("open_page", { path, readOnly });
+export function openPage(
+  path: string,
+  readOnly = false,
+  expectedWorkspaceRoot?: string,
+): Promise<PageContent> {
+  return invokeTauri<PageContent>("open_page", { path, readOnly, expectedWorkspaceRoot });
 }
 
 export function savePage(
@@ -288,12 +296,14 @@ export function savePage(
   content: string,
   expectedModifiedAt: string,
   expectedContentHash: string,
+  expectedWorkspaceRoot?: string,
 ): Promise<SavePageResult> {
   return invokeTauri<SavePageResult>("save_page", {
     path,
     content,
     expectedModifiedAt,
     expectedContentHash,
+    expectedWorkspaceRoot,
   });
 }
 
