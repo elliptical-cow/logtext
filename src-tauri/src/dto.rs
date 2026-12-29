@@ -232,7 +232,18 @@ pub struct TaskLinkDto {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SourceEdit {
+    pub from: usize,
+    pub before: String,
+    pub after: String,
+    pub before_hash: String,
+    pub after_hash: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UpdateTaskStatusResultDto {
+    pub edit: SourceEdit,
     pub task: TaskItemDto,
     pub previous_status_changed_at_source: Option<String>,
     pub status_changed_at_source: String,
@@ -241,12 +252,14 @@ pub struct UpdateTaskStatusResultDto {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateTaskPriorityResultDto {
+    pub edit: SourceEdit,
     pub task: TaskItemDto,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToggleCheckboxResultDto {
+    pub edit: SourceEdit,
     pub source_hash: String,
     pub path: String,
     pub line: usize,

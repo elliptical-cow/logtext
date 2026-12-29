@@ -321,7 +321,7 @@ fn set_task_status_in_workspace(
         updated_content.replace_range(range, &replacement);
     }
 
-    let task = save_task_change(
+    let (task, edit) = save_task_change(
         workspace,
         &page,
         &absolute_path,
@@ -331,6 +331,7 @@ fn set_task_status_in_workspace(
     )?;
 
     Ok(UpdateTaskStatusResultDto {
+        edit,
         task,
         previous_status_changed_at_source,
         status_changed_at_source: status_changed_at_source.unwrap_or_default().to_string(),
@@ -540,7 +541,7 @@ pub(crate) fn update_task_priority_in_workspace(
         (None, None) => {}
     }
 
-    let task = save_task_change(
+    let (task, edit) = save_task_change(
         workspace,
         &page,
         &absolute_path,
@@ -549,7 +550,7 @@ pub(crate) fn update_task_priority_in_workspace(
         line,
     )?;
 
-    Ok(UpdateTaskPriorityResultDto { task })
+    Ok(UpdateTaskPriorityResultDto { task, edit })
 }
 
 pub(crate) fn toggle_checkbox_in_workspace(
@@ -592,10 +593,12 @@ pub(crate) fn toggle_checkbox_in_workspace(
 
     crate::atomic_write::replace_text(&absolute_path, &content, &updated_content)
         .map_err(|error| format!("Failed to write page '{}': {error}", resolved_path))?;
-    let source_hash = content_hash(&updated_content);
+    let edit = source_edit(&content, &updated_content);
+    let source_hash = edit.after_hash.clone();
     workspace.index_page_content(resolved_path.clone(), updated_content);
 
     Ok(ToggleCheckboxResultDto {
+        edit,
         source_hash,
         path: resolved_path,
         line,
@@ -610,6 +613,33 @@ fn verify_source(content: &str, expected: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+// The editor uses UTF-16 offsets. Keep the changed span on Unicode scalar
+// boundaries, including any intervening Markdown between status and metadata.
+fn source_edit(before: &str, after: &str) -> crate::dto::SourceEdit {
+    let prefix = before
+        .chars()
+        .zip(after.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(ch, _)| ch.len_utf8())
+        .sum::<usize>();
+    let left = &before[prefix..];
+    let right = &after[prefix..];
+    let suffix = left
+        .chars()
+        .rev()
+        .zip(right.chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(ch, _)| ch.len_utf8())
+        .sum::<usize>();
+    crate::dto::SourceEdit {
+        from: before[..prefix].encode_utf16().count(),
+        before: left[..left.len() - suffix].into(),
+        after: right[..right.len() - suffix].into(),
+        before_hash: content_hash(before),
+        after_hash: content_hash(after),
+    }
+}
+
 fn save_task_change(
     workspace: &mut WorkspaceState,
     page: &Page,
@@ -617,7 +647,7 @@ fn save_task_change(
     original: &str,
     updated: String,
     line: usize,
-) -> Result<TaskItemDto, String> {
+) -> Result<(TaskItemDto, crate::dto::SourceEdit), String> {
     let blocks = parse_blocks_with_task_states(&updated, &workspace.config.task_states);
     let heading_contexts = heading_contexts_by_line(&updated);
     let mut tasks = Vec::new();
@@ -635,8 +665,9 @@ fn save_task_change(
         .ok_or_else(|| "Updated task could not be read back".to_string())?;
     crate::atomic_write::replace_text(absolute_path, original, &updated)
         .map_err(|error| format!("Failed to write page '{}': {error}", page.path))?;
+    let edit = source_edit(original, &updated);
     workspace.index_page_content(page.path.clone(), updated);
-    Ok(task)
+    Ok((task, edit))
 }
 
 fn collect_task_items(

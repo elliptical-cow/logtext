@@ -6,13 +6,6 @@ import {
   createAppUndoStore,
   type AppUndoDependencies,
 } from "../src/lib/stores/appUndo.js";
-import { taskPriorityChange } from "../src/lib/taskKeywords.js";
-import {
-  restoreTaskStatusInContent,
-  statusChangedAtSourceInContent,
-} from "../src/lib/taskStatusChanges.js";
-import type { TaskItem } from "../src/lib/types.js";
-
 type EditorState = ReturnType<AppUndoDependencies["getEditorState"]>;
 
 function baseHarness(editor: EditorState) {
@@ -21,7 +14,6 @@ function baseHarness(editor: EditorState) {
 
   const dependencies: AppUndoDependencies = {
     getEditorState: () => editor,
-    getTaskStates: () => ["TODO", "WAITING", "DONE"],
     requestEditorHistoryChange: async (direction) => {
       calls.push(`editor:${direction}`);
       return true;
@@ -29,94 +21,24 @@ function baseHarness(editor: EditorState) {
     isolateEditorHistory: () => {
       calls.push("isolate");
     },
-    setEditorCheckboxLine: (_line, checked) => {
-      calls.push(`checkbox:${checked}`);
-      editor.content = editor.content.replace(/\[[ xX]\]/, checked ? "[x]" : "[ ]");
-      return true;
-    },
-    restoreEditorTaskStatusLine: (
-      line,
-      currentStatus,
-      nextStatus,
-      taskStates,
-      statusChangedAtSource,
-    ) => {
-      calls.push(`status:${currentStatus}->${nextStatus}`);
-      const result = restoreTaskStatusInContent(
-        editor.content,
-        line,
-        currentStatus,
-        nextStatus,
-        taskStates,
-        statusChangedAtSource,
-      );
-      editor.content = result.content;
-      return result;
-    },
-    setEditorTaskPriorityLine: (_line, priority, taskStates) => {
-      calls.push(`priority:${priority ?? "none"}`);
-      const change = taskPriorityChange(editor.content, 0, priority, taskStates);
-      if (!change) {
-        return false;
-      }
-      editor.content = `${editor.content.slice(0, change.from)}${change.insert}${editor.content.slice(change.to)}`;
-      return true;
-    },
-    saveEditor: async () => {
+    saveEditor: async (content) => {
       calls.push("save");
+      editor.content = content;
+      editor.contentHash = content;
       return true;
     },
     getPageView: async (path) => ({
-      sourceHash: "fixture",
+      sourceHash: disk.get(path) ?? "",
       page: { path, title: path, key: path.toLowerCase(), exists: true, modifiedAt: 0 },
       content: disk.get(path) ?? "",
       backlinks: [],
       diagnostics: [],
     }),
-    toggleCheckbox: async (path, line) => {
-      const content = disk.get(path) ?? "";
-      const checked = !/\[x\]/i.test(content);
-      disk.set(path, content.replace(/\[[ xX]\]/, checked ? "[x]" : "[ ]"));
-      calls.push(`disk-checkbox:${checked}`);
-      return { path, line, checked, sourceHash: "fixture" };
-    },
-    restoreTaskStatus: async (
-      path,
-      line,
-      currentStatus,
-      nextStatus,
-      expectedStatusChangedAtSource,
-      statusChangedAtSource,
-    ) => {
-      const content = disk.get(path) ?? "";
-      assert.equal(
-        statusChangedAtSourceInContent(content, line),
-        expectedStatusChangedAtSource,
-      );
-      const result = restoreTaskStatusInContent(
-        content,
-        line,
-        currentStatus,
-        nextStatus,
-        ["TODO", "WAITING", "DONE"],
-        statusChangedAtSource,
-      );
-      disk.set(path, result.content);
-      calls.push(`disk-status:${currentStatus}->${nextStatus}`);
-      return {
-        task: task(path, line, nextStatus, priorityFromContent(disk.get(path) ?? "")),
-        previousStatusChangedAtSource: result.previousStatusChangedAtSource,
-        statusChangedAtSource: result.statusChangedAtSource ?? "",
-      };
-    },
-    updateTaskPriority: async (path, line, priority) => {
-      const content = disk.get(path) ?? "";
-      const change = taskPriorityChange(content, 0, priority, ["TODO", "WAITING", "DONE"]);
-      if (change) {
-        disk.set(path, `${content.slice(0, change.from)}${change.insert}${content.slice(change.to)}`);
-      }
-      calls.push(`disk-priority:${priority ?? "none"}`);
-      return { task: task(path, line, statusFromContent(disk.get(path) ?? ""), priority) };
+    savePage: async (path, content, modifiedAt, expectedHash) => {
+      assert.equal(disk.get(path), expectedHash);
+      disk.set(path, content);
+      calls.push("disk-save");
+      return { status: "saved", path, contentHash: content, modifiedAt };
     },
     refreshTasks: async () => {
       calls.push("refresh-tasks");
@@ -133,11 +55,16 @@ function editorState(path: string | null, content: string): EditorState {
   return {
     path,
     content,
+    contentHash: content,
     dirty: false,
     saving: false,
     conflict: false,
     error: null,
   };
+}
+
+function edit(before: string, after: string) {
+  return { from: 0, before, after, beforeHash: before, afterHash: after };
 }
 
 test("undoes and redoes editor, right-pane checkbox, editor in strict order", async () => {
@@ -148,6 +75,7 @@ test("undoes and redoes editor, right-pane checkbox, editor in strict order", as
   store.recordEditorChange("Inbox.md");
   store.push({
     kind: "checkbox",
+    edit: edit("- [ ] Checkbox", "- [x] Checkbox"),
     path: "Inbox.md",
     line: 1,
     beforeChecked: false,
@@ -165,7 +93,6 @@ test("undoes and redoes editor, right-pane checkbox, editor in strict order", as
   assert.deepEqual(calls, [
     "editor:undo",
     "isolate",
-    "checkbox:false",
     "save",
     "refresh-tasks",
     "refresh-right",
@@ -173,7 +100,6 @@ test("undoes and redoes editor, right-pane checkbox, editor in strict order", as
     "editor:undo",
     "editor:redo",
     "isolate",
-    "checkbox:true",
     "save",
     "refresh-tasks",
     "refresh-right",
@@ -192,22 +118,10 @@ test("routes status and priority undo through an open editor page", async () => 
   const { calls, dependencies } = baseHarness(editor);
   const store = createAppUndoStore(dependencies);
 
-  store.push({
-    kind: "task-status",
-    path: "Inbox.md",
-    line: 1,
-    beforeStatus: "TODO",
-    afterStatus: "DONE",
-    beforeStatusChangedAtSource: "status-changed-at:: 2026-09-15T08:00:00Z",
-    afterStatusChangedAtSource: "status-changed-at:: 2026-09-16T12:32:18Z",
-  });
-  store.push({
-    kind: "task-priority",
-    path: "Inbox.md",
-    line: 1,
-    beforePriority: "A",
-    afterPriority: "B",
-  });
+  const middle = "- DONE [#A] Item\n  - status-changed-at:: 2026-09-16T12:32:18Z";
+  const original = "- TODO [#A] Item\n  - status-changed-at:: 2026-09-15T08:00:00Z";
+  store.push({ kind: "task-status", path: "Inbox.md", line: 1, edit: edit(original, middle) });
+  store.push({ kind: "task-priority", path: "Inbox.md", line: 1, edit: edit(middle, editor.content) });
 
   assert.equal(await store.undoLast(), true);
   assert.equal(await store.undoLast(), true);
@@ -221,17 +135,14 @@ test("routes status and priority undo through an open editor page", async () => 
     editor.content,
     "- DONE [#B] Item\n  - status-changed-at:: 2026-09-16T12:32:18Z",
   );
-  assert.deepEqual(
-    calls.filter((call) => call.startsWith("status:") || call.startsWith("priority:")),
-    ["priority:A", "status:DONE->TODO", "status:TODO->DONE", "priority:B"],
-  );
+  assert.equal(calls.filter((call) => call === "save").length, 4);
 });
 
 test("disk reload drops only the replaced page's editor and mutation history", async () => {
   const { dependencies } = baseHarness(editorState("Inbox.md", "- [x] Item"));
   const store = createAppUndoStore(dependencies);
   const checkbox = {
-    kind: "checkbox" as const, path: "Inbox.md", line: 1,
+    kind: "checkbox" as const, edit: edit("- [ ] Item", "- [x] Item"), path: "Inbox.md", line: 1,
     beforeChecked: false, afterChecked: true,
   };
   store.push({ ...checkbox, path: "Other.md" });
@@ -265,24 +176,9 @@ test("keeps task-overview and backlink task changes in one disk-backed history",
     "- DONE [#B] Shared task\n  - status-changed-at:: 2026-09-16T12:32:18Z",
   );
 
-  const taskOverviewStatusChange = {
-    kind: "task-status" as const,
-    path: "Tasks.md",
-    line: 1,
-    beforeStatus: "TODO",
-    afterStatus: "DONE",
-    beforeStatusChangedAtSource: null,
-    afterStatusChangedAtSource: "status-changed-at:: 2026-09-16T12:32:18Z",
-  };
-  const backlinkPriorityChange = {
-    kind: "task-priority" as const,
-    path: "Tasks.md",
-    line: 1,
-    beforePriority: "A",
-    afterPriority: "B",
-  };
-  store.push(taskOverviewStatusChange);
-  store.push(backlinkPriorityChange);
+  const middle = "- DONE [#A] Shared task\n  - status-changed-at:: 2026-09-16T12:32:18Z";
+  store.push({ kind: "task-status", path: "Tasks.md", line: 1, edit: edit("- TODO [#A] Shared task", middle) });
+  store.push({ kind: "task-priority", path: "Tasks.md", line: 1, edit: edit(middle, disk.get("Tasks.md")!) });
 
   assert.equal(await store.undoLast(), true);
   assert.equal(await store.undoLast(), true);
@@ -293,15 +189,7 @@ test("keeps task-overview and backlink task changes in one disk-backed history",
     disk.get("Tasks.md"),
     "- DONE [#B] Shared task\n  - status-changed-at:: 2026-09-16T12:32:18Z",
   );
-  assert.deepEqual(
-    calls.filter((call) => call.startsWith("disk-")),
-    [
-      "disk-priority:A",
-      "disk-status:DONE->TODO",
-      "disk-status:TODO->DONE",
-      "disk-priority:B",
-    ],
-  );
+  assert.equal(calls.filter((call) => call === "disk-save").length, 4);
 });
 
 test("removes inserted status metadata on undo so earlier task lines stay valid", async () => {
@@ -318,24 +206,9 @@ test("removes inserted status metadata on undo so earlier task lines stay valid"
     ].join("\n"),
   );
 
-  store.push({
-    kind: "task-status",
-    path: "Tasks.md",
-    line: 2,
-    beforeStatus: "TODO",
-    afterStatus: "DONE",
-    beforeStatusChangedAtSource: null,
-    afterStatusChangedAtSource: "status-changed-at:: 2026-09-16T12:31:00Z",
-  });
-  store.push({
-    kind: "task-status",
-    path: "Tasks.md",
-    line: 1,
-    beforeStatus: "TODO",
-    afterStatus: "DONE",
-    beforeStatusChangedAtSource: null,
-    afterStatusChangedAtSource: "status-changed-at:: 2026-09-16T12:32:18Z",
-  });
+  const middle = "- TODO First\n- DONE Second\n  - status-changed-at:: 2026-09-16T12:31:00Z";
+  store.push({ kind: "task-status", path: "Tasks.md", line: 2, edit: edit("- TODO First\n- TODO Second", middle) });
+  store.push({ kind: "task-status", path: "Tasks.md", line: 1, edit: edit(middle, disk.get("Tasks.md")!) });
 
   assert.equal(await store.undoLast(), true);
   assert.equal(
@@ -357,10 +230,7 @@ test("keeps undo pending when editor task metadata changed independently", async
     kind: "task-status",
     path: "Inbox.md",
     line: 1,
-    beforeStatus: "TODO",
-    afterStatus: "DONE",
-    beforeStatusChangedAtSource: null,
-    afterStatusChangedAtSource: "status-changed-at:: 2026-09-16T12:32:18Z",
+    edit: edit("- TODO Item", "- DONE Item\n  - status-changed-at:: 2026-09-16T12:32:18Z"),
   });
 
   assert.equal(await store.undoLast(), false);
@@ -369,7 +239,7 @@ test("keeps undo pending when editor task metadata changed independently", async
     "- DONE Item\n  - status-changed-at:: manually changed",
   );
   assert.equal(get(store).undoStack.length, 1);
-  assert.equal(get(store).error, "Task status metadata changed. Refresh tasks.");
+  assert.match(get(store).error ?? "", /source changed/);
 });
 
 test("keeps undo pending when disk task metadata changed independently", async () => {
@@ -381,10 +251,7 @@ test("keeps undo pending when disk task metadata changed independently", async (
     kind: "task-status",
     path: "Tasks.md",
     line: 1,
-    beforeStatus: "TODO",
-    afterStatus: "DONE",
-    beforeStatusChangedAtSource: null,
-    afterStatusChangedAtSource: "status-changed-at:: 2026-09-16T12:32:18Z",
+    edit: edit("- TODO Item", "- DONE Item\n  - status-changed-at:: 2026-09-16T12:32:18Z"),
   });
 
   assert.equal(await store.undoLast(), false);
@@ -400,6 +267,7 @@ test("keeps a failed operation on the undo stack and reports the save error", as
   const store = createAppUndoStore(dependencies);
   store.push({
     kind: "checkbox",
+    edit: edit("- [ ] Checkbox", "- [x] Checkbox"),
     path: "Inbox.md",
     line: 1,
     beforeChecked: false,
@@ -420,6 +288,7 @@ test("does not apply a rendered mutation while its editor page is saving", async
   const store = createAppUndoStore(dependencies);
   store.push({
     kind: "checkbox",
+    edit: edit("- [ ] Checkbox", "- [x] Checkbox"),
     path: "Inbox.md",
     line: 1,
     beforeChecked: false,
@@ -432,27 +301,29 @@ test("does not apply a rendered mutation while its editor page is saving", async
   assert.match(get(store).error ?? "", /current save/);
 });
 
-function task(path: string, line: number, status: string, priority: string | null): TaskItem {
-  return {
-    path,
-    title: path,
-    line,
-    status,
-    priority,
-    sourceHash: "fixture",
-    sourceHeadings: [],
-    parentBlocks: [],
-    linkedPages: [],
-    attributes: [],
-    text: "Shared task",
-    markdown: `- ${status} Shared task`,
-  };
-}
-
-function statusFromContent(content: string) {
-  return ["TODO", "WAITING", "DONE"].find((status) => content.includes(status)) ?? "TODO";
-}
-
-function priorityFromContent(content: string) {
-  return /\[#([^\]]+)\]/.exec(content)?.[1] ?? null;
-}
+test("restores exact text across editor and disk with CRLF and UTF-16 offsets", async () => {
+  const prefix = "# 📌\r\n";
+  const original = prefix + "TODO[#A] Item\r\n";
+  const middle = prefix + "TODO Item\r\n";
+  const final = prefix + "- DONE Item\r\n  - status-changed-at:: 2026-09-16T12:32:18Z\r\n";
+  const editor = editorState("Inbox.md", final);
+  const { dependencies, disk } = baseHarness(editor);
+  const store = createAppUndoStore(dependencies);
+  store.push({
+    kind: "task-priority", path: "Inbox.md", line: 2,
+    edit: { from: prefix.length + 4, before: "[#A]", after: "", beforeHash: original, afterHash: middle },
+  });
+  store.push({
+    kind: "task-status", path: "Inbox.md", line: 2,
+    edit: { ...edit(middle, final), from: prefix.length, before: middle.slice(prefix.length), after: final.slice(prefix.length) },
+  });
+  assert.equal(await store.undoLast(), true);
+  assert.equal(editor.content, middle);
+  disk.set("Inbox.md", middle);
+  editor.path = null;
+  assert.equal(await store.undoLast(), true);
+  assert.equal(disk.get("Inbox.md"), original);
+  assert.equal(await store.redoLast(), true);
+  assert.equal(await store.redoLast(), true);
+  assert.equal(disk.get("Inbox.md"), final);
+});

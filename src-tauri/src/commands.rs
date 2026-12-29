@@ -1715,6 +1715,54 @@ mod tests {
     }
 
     #[test]
+    fn task_edits_return_exact_source_ranges_in_utf16() {
+        let root = temp_workspace();
+        let path = root.join("Inbox.md");
+        let original = "# 📌\r\nTODO[#A] Item\r\n";
+        fs::write(&path, original).unwrap();
+        let mut workspace = test_workspace_state(
+            root.clone(),
+            PageIndex::from_paths(vec!["Inbox.md".to_string()]),
+        );
+        let priority = update_task_priority_in_workspace(
+            &mut workspace,
+            "Inbox.md",
+            2,
+            None,
+            Some(&content_hash(original)),
+        )
+        .unwrap();
+        assert_eq!(priority.edit.from, "# 📌\r\nTODO".encode_utf16().count());
+        assert_eq!(priority.edit.before, "[#A]");
+        assert_eq!(priority.edit.after, "");
+        assert_eq!(priority.edit.before_hash, content_hash(original));
+        let middle = fs::read_to_string(&path).unwrap();
+        let status = update_task_status_in_workspace(
+            &mut workspace,
+            "Inbox.md",
+            2,
+            "TODO",
+            "DONE",
+            STATUS_CHANGED_AT,
+            Some(&priority.edit.after_hash),
+        )
+        .unwrap();
+        let edit = status.edit;
+        assert_eq!(edit.before_hash, priority.edit.after_hash);
+        assert_eq!(
+            edit.after_hash,
+            content_hash(&fs::read_to_string(&path).unwrap())
+        );
+        let mut restored: Vec<u16> = fs::read_to_string(&path).unwrap().encode_utf16().collect();
+        restored.splice(
+            edit.from..edit.from + edit.after.encode_utf16().count(),
+            edit.before.encode_utf16(),
+        );
+        assert_eq!(String::from_utf16(&restored).unwrap(), middle);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn stale_view_cannot_mutate_another_item_with_the_same_state() {
         let root = temp_workspace();
         let path = root.join("Inbox.md");

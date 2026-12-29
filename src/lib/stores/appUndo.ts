@@ -7,19 +7,9 @@
  */
 
 import { get, writable } from "svelte/store";
-import {
-  getPageView,
-  restoreTaskStatus,
-  toggleCheckbox,
-  updateTaskPriority,
-} from "../api.js";
+import { getPageView, savePage } from "../api.js";
 import { toErrorMessage } from "../errors.js";
-import { parseCheckboxListItem } from "../markdownPatterns.js";
-import { priorityCookieMatch, taskKeywordMatch } from "../taskKeywords.js";
-import {
-  statusChangedAtSourceInContent,
-  type TaskStatusContentChange,
-} from "../taskStatusChanges.js";
+import type { SourceEdit } from "../types.js";
 import { editorSessionStore } from "./editorSession.js";
 import { rightPaneStore } from "./rightPane.js";
 import { taskStore } from "./tasks.js";
@@ -30,42 +20,17 @@ type EditorChangeOperation = {
   path: string;
 };
 
-export type TaskStatusOperation = {
-  kind: "task-status";
+export type AppUndoMutationOperation = {
   path: string;
   line: number;
-  beforeStatus: string;
-  afterStatus: string;
-  beforeStatusChangedAtSource: string | null;
-  afterStatusChangedAtSource: string;
-};
+  edit: SourceEdit;
+} & (
+  | { kind: "checkbox"; beforeChecked: boolean; afterChecked: boolean }
+  | { kind: "task-status" }
+  | { kind: "task-priority" }
+);
 
-export type TaskPriorityOperation = {
-  kind: "task-priority";
-  path: string;
-  line: number;
-  beforePriority: string | null;
-  afterPriority: string | null;
-};
-
-export type CheckboxOperation = {
-  kind: "checkbox";
-  path: string;
-  line: number;
-  beforeChecked: boolean;
-  afterChecked: boolean;
-};
-
-type AppUndoOperation =
-  | EditorChangeOperation
-  | TaskStatusOperation
-  | TaskPriorityOperation
-  | CheckboxOperation;
-
-export type AppUndoMutationOperation =
-  | TaskStatusOperation
-  | TaskPriorityOperation
-  | CheckboxOperation;
+type AppUndoOperation = EditorChangeOperation | AppUndoMutationOperation;
 
 type AppUndoState = {
   undoStack: AppUndoOperation[];
@@ -79,6 +44,7 @@ type AppUndoState = {
 type UndoEditorState = {
   path: string | null;
   content: string;
+  contentHash: string | null;
   dirty: boolean;
   saving: boolean;
   conflict: boolean;
@@ -87,27 +53,11 @@ type UndoEditorState = {
 
 export type AppUndoDependencies = {
   getEditorState: () => UndoEditorState;
-  getTaskStates: () => string[];
   requestEditorHistoryChange: (direction: "undo" | "redo") => Promise<boolean>;
   isolateEditorHistory: () => void;
-  setEditorCheckboxLine: (line: number, checked: boolean) => boolean;
-  restoreEditorTaskStatusLine: (
-    line: number,
-    currentStatus: string,
-    nextStatus: string,
-    taskStates: string[],
-    statusChangedAtSource: string | null,
-  ) => TaskStatusContentChange;
-  setEditorTaskPriorityLine: (
-    line: number,
-    priority: string | null,
-    taskStates: string[],
-  ) => boolean;
-  saveEditor: () => Promise<boolean>;
+  saveEditor: (content: string) => Promise<boolean>;
   getPageView: typeof getPageView;
-  toggleCheckbox: typeof toggleCheckbox;
-  restoreTaskStatus: typeof restoreTaskStatus;
-  updateTaskPriority: typeof updateTaskPriority;
+  savePage: typeof savePage;
   refreshTasks: () => Promise<void>;
   refreshRightPane: () => Promise<void>;
 };
@@ -125,33 +75,14 @@ const maxUndoActions = 50;
 
 const defaultDependencies: AppUndoDependencies = {
   getEditorState: () => get(editorSessionStore),
-  getTaskStates: () => get(workspaceStore).taskStates,
   requestEditorHistoryChange,
   isolateEditorHistory: () => {
     window.dispatchEvent(new CustomEvent("logtext-editor-isolate-history"));
   },
-  setEditorCheckboxLine: (line, checked) => editorSessionStore.setCheckboxLine(line, checked),
-  restoreEditorTaskStatusLine: (
-    line,
-    currentStatus,
-    nextStatus,
-    taskStates,
-    statusChangedAtSource,
-  ) =>
-    editorSessionStore.restoreTaskStatusLine(
-      line,
-      currentStatus,
-      nextStatus,
-      taskStates,
-      statusChangedAtSource,
-    ),
-  setEditorTaskPriorityLine: (line, priority, taskStates) =>
-    editorSessionStore.setTaskPriorityLine(line, priority, taskStates),
-  saveEditor: () => editorSessionStore.save(),
+  saveEditor: (content) => editorSessionStore.save(content),
   getPageView,
-  toggleCheckbox,
-  restoreTaskStatus,
-  updateTaskPriority,
+  savePage: (path, content, modifiedAt, hash) =>
+    savePage(path, content, modifiedAt, hash, get(workspaceStore).root ?? undefined),
   refreshTasks: () => taskStore.refresh(),
   refreshRightPane: () => rightPaneStore.refresh(),
 };
@@ -306,21 +237,39 @@ async function applyOperation(
     );
   }
 
-  // Rendered-view mutations belong to the global history. Isolating CodeMirror
-  // on both sides keeps its local undo command from crossing this operation.
   dependencies.isolateEditorHistory();
   try {
-    if (operation.kind === "checkbox") {
-      await applyCheckboxOperation(operation, direction, dependencies);
-      return;
+    const { edit, path } = operation;
+    const undo = direction === "undo";
+    const expectedHash = undo ? edit.afterHash : edit.beforeHash;
+    const expected = undo ? edit.after : edit.before;
+    const replacement = undo ? edit.before : edit.after;
+    const inEditor = editor.path === path;
+    const disk = inEditor ? null : await dependencies.getPageView(path);
+    const content = disk?.content ?? editor.content;
+    const hash = disk?.sourceHash ?? editor.contentHash;
+    const end = edit.from + expected.length;
+    if (
+      (inEditor && editor.dirty) ||
+      hash !== expectedHash ||
+      edit.from > content.length ||
+      content.slice(edit.from, end) !== expected
+    ) {
+      throw new Error("The source changed. Refresh the view before undoing or redoing this edit.");
     }
-
-    if (operation.kind === "task-status") {
-      await applyTaskStatusOperation(operation, direction, dependencies);
-      return;
+    const updated = content.slice(0, edit.from) + replacement + content.slice(end);
+    if (disk) {
+      const result = await dependencies.savePage(
+        path, updated, String(disk.page.modifiedAt), expectedHash,
+      );
+      if (result.status !== "saved") {
+        throw new Error("The file changed on disk. Refresh the view.");
+      }
+    } else if (!(await dependencies.saveEditor(updated))) {
+      throw new Error(dependencies.getEditorState().error ?? "Could not save the editor page.");
     }
-
-    await applyTaskPriorityOperation(operation, direction, dependencies);
+    await dependencies.refreshTasks();
+    await dependencies.refreshRightPane();
   } finally {
     dependencies.isolateEditorHistory();
   }
@@ -363,202 +312,6 @@ function requestEditorHistoryChange(direction: "undo" | "redo") {
       }
     });
   });
-}
-
-async function applyCheckboxOperation(
-  operation: CheckboxOperation,
-  direction: "undo" | "redo",
-  dependencies: AppUndoDependencies,
-) {
-  const targetChecked = direction === "undo" ? operation.beforeChecked : operation.afterChecked;
-  const editor = dependencies.getEditorState();
-
-  if (editor.path === operation.path) {
-    const changed = dependencies.setEditorCheckboxLine(operation.line, targetChecked);
-    if (!changed) {
-      throw new Error(`Line ${operation.line} is not a recognized checkbox item.`);
-    }
-    await saveEditorOrThrow(dependencies);
-    await refreshDerivedViews(dependencies);
-    return;
-  }
-
-  const currentChecked = await checkboxStateFromDisk(
-    operation.path,
-    operation.line,
-    dependencies,
-  );
-  if (currentChecked === targetChecked) {
-    await refreshDerivedViews(dependencies);
-    return;
-  }
-
-  await dependencies.toggleCheckbox(operation.path, operation.line);
-  await refreshDerivedViews(dependencies);
-}
-
-async function applyTaskStatusOperation(
-  operation: TaskStatusOperation,
-  direction: "undo" | "redo",
-  dependencies: AppUndoDependencies,
-) {
-  const taskStates = dependencies.getTaskStates();
-  const editor = dependencies.getEditorState();
-  const fromStatus = direction === "undo" ? operation.afterStatus : operation.beforeStatus;
-  const toStatus = direction === "undo" ? operation.beforeStatus : operation.afterStatus;
-  const statusChangedAtSource =
-    direction === "undo"
-      ? operation.beforeStatusChangedAtSource
-      : operation.afterStatusChangedAtSource;
-  const expectedStatusChangedAtSource =
-    direction === "undo"
-      ? operation.afterStatusChangedAtSource
-      : operation.beforeStatusChangedAtSource;
-
-  if (editor.path === operation.path) {
-    if (
-      statusChangedAtSourceInContent(editor.content, operation.line) !==
-      expectedStatusChangedAtSource
-    ) {
-      throw new Error("Task status metadata changed. Refresh tasks.");
-    }
-    const change = dependencies.restoreEditorTaskStatusLine(
-      operation.line,
-      fromStatus,
-      toStatus,
-      taskStates,
-      statusChangedAtSource,
-    );
-    if (!change.changed) {
-      throw new Error(`Line ${operation.line} is not a recognized task. Refresh tasks.`);
-    }
-    await saveEditorOrThrow(dependencies);
-    await refreshDerivedViews(dependencies);
-    return;
-  }
-
-  const currentStatus = await taskStatusFromDisk(
-    operation.path,
-    operation.line,
-    taskStates,
-    dependencies,
-  );
-  if (currentStatus !== fromStatus) {
-    throw new Error(`Task line ${operation.line} changed from '${fromStatus}' to '${currentStatus}'.`);
-  }
-
-  await dependencies.restoreTaskStatus(
-    operation.path,
-    operation.line,
-    fromStatus,
-    toStatus,
-    expectedStatusChangedAtSource,
-    statusChangedAtSource,
-  );
-  await refreshDerivedViews(dependencies);
-}
-
-async function applyTaskPriorityOperation(
-  operation: TaskPriorityOperation,
-  direction: "undo" | "redo",
-  dependencies: AppUndoDependencies,
-) {
-  const taskStates = dependencies.getTaskStates();
-  const editor = dependencies.getEditorState();
-  const fromPriority = direction === "undo" ? operation.afterPriority : operation.beforePriority;
-  const toPriority = direction === "undo" ? operation.beforePriority : operation.afterPriority;
-
-  if (editor.path === operation.path) {
-    const currentPriority = taskPriorityFromContent(
-      editor.content,
-      operation.line,
-      taskStates,
-    );
-    if (currentPriority !== fromPriority) {
-      throw new Error(`Task priority on line ${operation.line} changed. Refresh tasks.`);
-    }
-
-    const changed = dependencies.setEditorTaskPriorityLine(
-      operation.line,
-      toPriority,
-      taskStates,
-    );
-    if (!changed) {
-      throw new Error(`Line ${operation.line} is not a recognized task. Refresh tasks.`);
-    }
-    await saveEditorOrThrow(dependencies);
-    await refreshDerivedViews(dependencies);
-    return;
-  }
-
-  const currentPriority = await taskPriorityFromDisk(
-    operation.path,
-    operation.line,
-    taskStates,
-    dependencies,
-  );
-  if (currentPriority !== fromPriority) {
-    throw new Error(`Task priority on line ${operation.line} changed. Refresh tasks.`);
-  }
-
-  await dependencies.updateTaskPriority(operation.path, operation.line, toPriority);
-  await refreshDerivedViews(dependencies);
-}
-
-async function saveEditorOrThrow(dependencies: AppUndoDependencies) {
-  const saved = await dependencies.saveEditor();
-  if (!saved) {
-    throw new Error(dependencies.getEditorState().error ?? "Could not save the editor page.");
-  }
-}
-
-async function refreshDerivedViews(dependencies: AppUndoDependencies) {
-  await dependencies.refreshTasks();
-  await dependencies.refreshRightPane();
-}
-
-async function checkboxStateFromDisk(
-  path: string,
-  line: number,
-  dependencies: AppUndoDependencies,
-) {
-  const page = await dependencies.getPageView(path);
-  const lineText = page.content.split(/\r?\n/)[line - 1] ?? "";
-  const parsed = parseCheckboxListItem(lineText);
-  if (!parsed) {
-    throw new Error(`Line ${line} is not a recognized checkbox item.`);
-  }
-  return parsed.checkbox.checked;
-}
-
-async function taskStatusFromDisk(
-  path: string,
-  line: number,
-  taskStates: string[],
-  dependencies: AppUndoDependencies,
-) {
-  const page = await dependencies.getPageView(path);
-  const lineText = page.content.split(/\r?\n/)[line - 1] ?? "";
-  const match = taskKeywordMatch(lineText, 0, taskStates);
-  if (!match) {
-    throw new Error(`Line ${line} is not a recognized task.`);
-  }
-  return match.status;
-}
-
-async function taskPriorityFromDisk(
-  path: string,
-  line: number,
-  taskStates: string[],
-  dependencies: AppUndoDependencies,
-) {
-  const page = await dependencies.getPageView(path);
-  return taskPriorityFromContent(page.content, line, taskStates);
-}
-
-function taskPriorityFromContent(content: string, line: number, taskStates: string[]) {
-  const lineText = content.split(/\r?\n/)[line - 1] ?? "";
-  return priorityCookieMatch(lineText, 0, taskStates)?.priority ?? null;
 }
 
 export const appUndoStore = createAppUndoStore();

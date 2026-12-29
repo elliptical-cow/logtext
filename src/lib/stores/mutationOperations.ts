@@ -9,6 +9,8 @@
 import { get } from "svelte/store";
 import { toggleCheckbox, updateTaskPriority, updateTaskStatus } from "../api.js";
 import { toErrorMessage } from "../errors.js";
+import { minimalTextChange } from "../textChanges.js";
+import type { SourceEdit } from "../types.js";
 import { playTaskDoneSound } from "../taskCompletionSound.js";
 import {
   statusChangedAtTimestamp,
@@ -26,7 +28,8 @@ import { workspaceStore } from "./workspace.js";
 type MutationEditorState = {
   path: string | null;
   dirty: boolean;
-  contentHash?: string | null;
+  contentHash: string | null;
+  content: string;
   saving: boolean;
   conflict: boolean;
   error: string | null;
@@ -142,13 +145,15 @@ export function createMutationOperations(
           if (!dependencies.toggleEditorCheckbox(line)) {
             return failed(`Line ${line} is not a recognized checkbox item.`);
           }
-          if (!(await dependencies.saveEditor())) {
+          const edit = await saveEditorChange(editor, dependencies);
+          if (!edit) {
             return failed(
               dependencies.getEditorState().error ?? "Checkbox change could not be saved.",
             );
           }
           dependencies.pushUndo({
             kind: "checkbox",
+            edit,
             path,
             line,
             beforeChecked: previousChecked,
@@ -158,6 +163,7 @@ export function createMutationOperations(
           const result = await dependencies.toggleCheckbox(path, line, sourceHash);
           dependencies.pushUndo({
             kind: "checkbox",
+            edit: result.edit,
             path: result.path,
             line: result.line,
             beforeChecked: previousChecked,
@@ -206,8 +212,7 @@ export function createMutationOperations(
         const editor = dependencies.getEditorState();
         let operationPath = path;
         let operationLine = line;
-        let beforeStatusChangedAtSource: string | null = null;
-        let afterStatusChangedAtSource = "";
+        let edit: SourceEdit;
         if (editor.path === path) {
           const editorChange = dependencies.setEditorTaskStatus(
             line,
@@ -219,13 +224,13 @@ export function createMutationOperations(
           if (!editorChange.changed) {
             return failed(`Line ${line} is not a recognized task. Refresh tasks.`);
           }
-          if (!(await dependencies.saveEditor())) {
+          const saved = await saveEditorChange(editor, dependencies);
+          if (!saved) {
             return failed(
               dependencies.getEditorState().error ?? "Task status could not be saved.",
             );
           }
-          beforeStatusChangedAtSource = editorChange.previousStatusChangedAtSource;
-          afterStatusChangedAtSource = editorChange.statusChangedAtSource ?? "";
+          edit = saved;
         } else {
           const result = await dependencies.updateTaskStatus(
             path,
@@ -237,18 +242,14 @@ export function createMutationOperations(
           );
           operationPath = result.task.path;
           operationLine = result.task.line;
-          beforeStatusChangedAtSource = result.previousStatusChangedAtSource;
-          afterStatusChangedAtSource = result.statusChangedAtSource;
+          edit = result.edit;
         }
 
         dependencies.pushUndo({
           kind: "task-status",
           path: operationPath,
           line: operationLine,
-          beforeStatus: currentStatus,
-          afterStatus: nextStatus,
-          beforeStatusChangedAtSource,
-          afterStatusChangedAtSource,
+          edit,
         });
         dependencies.playDoneSound(nextStatus, taskStates, taskDoneSoundEnabled);
         await refreshDerivedViews(dependencies);
@@ -291,27 +292,30 @@ export function createMutationOperations(
         const editor = dependencies.getEditorState();
         let operationPath = path;
         let operationLine = line;
+        let edit: SourceEdit;
         if (editor.path === path) {
           if (!dependencies.setEditorTaskPriority(line, nextPriority, taskStates)) {
             return failed(`Line ${line} is not a recognized task. Refresh tasks.`);
           }
-          if (!(await dependencies.saveEditor())) {
+          const saved = await saveEditorChange(editor, dependencies);
+          if (!saved) {
             return failed(
               dependencies.getEditorState().error ?? "Task priority could not be saved.",
             );
           }
+          edit = saved;
         } else {
           const result = await dependencies.updateTaskPriority(path, line, nextPriority, sourceHash);
           operationPath = result.task.path;
           operationLine = result.task.line;
+          edit = result.edit;
         }
 
         dependencies.pushUndo({
           kind: "task-priority",
           path: operationPath,
           line: operationLine,
-          beforePriority: currentPriority,
-          afterPriority: nextPriority,
+          edit,
         });
         await refreshDerivedViews(dependencies);
         return changed;
@@ -323,6 +327,25 @@ export function createMutationOperations(
         dependencies.isolateEditorHistory();
       }
     },
+  };
+}
+
+async function saveEditorChange(
+  before: MutationEditorState,
+  dependencies: MutationOperationDependencies,
+): Promise<SourceEdit | null> {
+  const change = minimalTextChange(before.content, dependencies.getEditorState().content);
+  if (!change || !before.contentHash || !(await dependencies.saveEditor())) {
+    return null;
+  }
+  const afterHash = dependencies.getEditorState().contentHash;
+  if (!afterHash) return null;
+  return {
+    from: change.from,
+    before: before.content.slice(change.from, change.to),
+    after: change.insert,
+    beforeHash: before.contentHash,
+    afterHash,
   };
 }
 

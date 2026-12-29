@@ -8,6 +8,8 @@ import {
 import type { AppUndoMutationOperation } from "../src/lib/stores/appUndo.js";
 import type { UpdateTaskStatusResult } from "../src/lib/types.js";
 
+const edit = { from: 0, before: "a", after: "b", beforeHash: "old", afterHash: "new" };
+
 type EditorState = ReturnType<MutationOperationDependencies["getEditorState"]>;
 
 function harness(editor: EditorState) {
@@ -15,16 +17,18 @@ function harness(editor: EditorState) {
   const undoOperations: AppUndoMutationOperation[] = [];
 
   const dependencies: MutationOperationDependencies = {
-    getEditorState: () => editor,
+    getEditorState: () => ({ ...editor }),
     getTaskConfig: () => ({
       taskStates: ["TODO", "WAITING", "DONE"],
       taskDoneSoundEnabled: true,
     }),
     toggleEditorCheckbox: (line) => {
+      editor.content = "b";
       calls.push(`editor-checkbox:${line}`);
       return true;
     },
     setEditorTaskStatus: (line, currentStatus, nextStatus, _taskStates, changedAt) => {
+      editor.content = "b";
       calls.push(`editor-status:${line}:${currentStatus}->${nextStatus}:${changedAt}`);
       return {
         changed: true,
@@ -35,20 +39,23 @@ function harness(editor: EditorState) {
       };
     },
     setEditorTaskPriority: (line, priority) => {
+      editor.content = "b";
       calls.push(`editor-priority:${line}:${priority ?? "none"}`);
       return true;
     },
     saveEditor: async () => {
+      editor.contentHash = "new";
       calls.push("save");
       return true;
     },
     toggleCheckbox: async (path, line) => {
       calls.push(`disk-checkbox:${path}:${line}`);
-      return { path, line, checked: true, sourceHash: "fixture" };
+      return { edit, path, line, checked: true, sourceHash: "fixture" };
     },
     updateTaskStatus: async (path, line, currentStatus, nextStatus, changedAt) => {
       calls.push(`disk-status:${path}:${line}:${currentStatus}->${nextStatus}:${changedAt}`);
       return {
+        edit,
         task: task(path, line, nextStatus, null),
         previousStatusChangedAtSource: null,
         statusChangedAtSource: `status-changed-at:: ${changedAt}`,
@@ -56,7 +63,7 @@ function harness(editor: EditorState) {
     },
     updateTaskPriority: async (path, line, priority) => {
       calls.push(`disk-priority:${path}:${line}:${priority ?? "none"}`);
-      return { task: task(path, line, "TODO", priority) };
+      return { edit, task: task(path, line, "TODO", priority) };
     },
     pushUndo: (operation) => {
       calls.push(`undo:${operation.kind}`);
@@ -83,6 +90,8 @@ function harness(editor: EditorState) {
 function editorState(path: string | null): EditorState {
   return {
     path,
+    content: "a",
+    contentHash: "old",
     dirty: false,
     saving: false,
     conflict: false,
@@ -127,6 +136,7 @@ test("coordinates an editor-backed checkbox change in one operation", async () =
       kind: "checkbox",
       path: "Inbox.md",
       line: 4,
+      edit,
       beforeChecked: false,
       afterChecked: true,
     },
@@ -169,6 +179,7 @@ test("records the canonical task location returned by the backend", async () => 
   const editor = editorState(null);
   const { dependencies, undoOperations } = harness(editor);
   dependencies.updateTaskStatus = async (_path, _line, _currentStatus, nextStatus) => ({
+    edit,
     task: task("tasks/Inbox.md", 5, nextStatus, null),
     previousStatusChangedAtSource: null,
     statusChangedAtSource: "status-changed-at:: 2026-09-16T12:32:18Z",
@@ -182,10 +193,7 @@ test("records the canonical task location returned by the backend", async () => 
       kind: "task-status",
       path: "tasks/Inbox.md",
       line: 5,
-      beforeStatus: "TODO",
-      afterStatus: "DONE",
-      beforeStatusChangedAtSource: null,
-      afterStatusChangedAtSource: "status-changed-at:: 2026-09-16T12:32:18Z",
+      edit,
     },
   ]);
 });
@@ -272,6 +280,7 @@ test("serializes rendered mutations for the same file", async () => {
   });
 
   finishStatusChange({
+    edit,
     task: task("Tasks.md", 1, "DONE", null),
     previousStatusChangedAtSource: null,
     statusChangedAtSource: "status-changed-at:: 2026-09-16T12:32:18Z",

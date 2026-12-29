@@ -141,17 +141,28 @@ export type TaskItem = {
   markdown: string;
 };
 
+export type SourceEdit = {
+  from: number;
+  before: string;
+  after: string;
+  beforeHash: string;
+  afterHash: string;
+};
+
 export type UpdateTaskStatusResult = {
+  edit: SourceEdit;
   task: TaskItem;
   previousStatusChangedAtSource: string | null;
   statusChangedAtSource: string;
 };
 
 export type UpdateTaskPriorityResult = {
+  edit: SourceEdit;
   task: TaskItem;
 };
 
 export type ToggleCheckboxResult = {
+  edit: SourceEdit;
   sourceHash: string;
   path: string;
   line: number;
