@@ -2,7 +2,7 @@ import { writable } from "svelte/store";
 import { getPageView } from "../api.js";
 import { toErrorMessage } from "../errors.js";
 import type { PageView } from "../types.js";
-import { createNavigationHistory } from "./navigationHistory.js";
+import { createNavigationHistory, type PathMapping } from "./navigationHistory.js";
 import { workspaceStore } from "./workspace.js";
 
 type RightPaneState = {
@@ -149,14 +149,16 @@ export function createRightPaneStore(dependencies: RightPaneDependencies = defau
         }));
       }
     },
-    clearIfPath(path: string) {
-      if (currentState.path !== path) {
+    mapPaths(mapPath: PathMapping) {
+      const availability = navigationHistory.mapPaths(mapPath);
+      const path = currentState.path && mapPath(currentState.path);
+      if (path || !currentState.path) {
+        update((state) => ({ ...state, path, ...availability }));
         return;
       }
 
       requestSequence += 1;
-      navigationHistory.clear();
-      set(initialState);
+      set({ ...initialState, ...availability });
     },
     async goBack() {
       await navigationHistory.goBack(currentState.path, (targetPath) =>

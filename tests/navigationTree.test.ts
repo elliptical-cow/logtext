@@ -6,6 +6,7 @@ import {
   buildNavigationTree,
   flattenVisibleTree,
   folderExists,
+  nodesAffectDirtyEditor,
   pageNameFromPath,
 } from "../src/lib/navigationTree.js";
 import type { PageSummary } from "../src/lib/types.js";
@@ -17,6 +18,21 @@ const pages: PageSummary[] = [
   { exists: true, key: "zettel", path: "zettel.md", title: "zettel", modifiedAt: 200 },
   { exists: true, key: "inbox", path: "inbox.md", title: "inbox", modifiedAt: 400 },
 ];
+
+test("blocks deletion of a selection containing an unsafe editor page", () => {
+  const tree = buildNavigationTree(pages);
+  const team = tree.children.find((node) => node.path === "team")!;
+  const inbox = tree.children.find((node) => node.path === "inbox.md")!;
+  const editor = { path: "inbox.md", dirty: false, saving: false, conflict: false };
+  assert.equal(nodesAffectDirtyEditor([inbox], editor), false);
+  for (const flag of ["dirty", "saving", "conflict"] as const) {
+    const unsafe = { ...editor, [flag]: true };
+    assert.equal(nodesAffectDirtyEditor([inbox], unsafe), true);
+    assert.equal(nodesAffectDirtyEditor([team, inbox], unsafe), true);
+    assert.equal(nodesAffectDirtyEditor([team], { ...unsafe, path: "team/jens.md" }), true);
+    assert.equal(nodesAffectDirtyEditor([team], { ...unsafe, path: "teamwork/jens.md" }), false);
+  }
+});
 
 test("builds a folder-first navigation tree", () => {
   const tree = buildNavigationTree(pages);

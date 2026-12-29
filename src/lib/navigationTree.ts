@@ -2,6 +2,17 @@ import type { ManualPageOrder, PageSortMode, PageSummary } from "./types";
 
 export type NavigationNode = FolderNode | PageNode;
 
+export function nodesAffectDirtyEditor(
+  nodes: NavigationNode[],
+  editor: { path: string | null; dirty: boolean; saving: boolean; conflict: boolean },
+) {
+  const { path, dirty, saving, conflict } = editor;
+  if (!path || !(dirty || saving || conflict)) return false;
+  return nodes.some((node) =>
+    node.path === path || (node.kind === "folder" && path.startsWith(`${node.path}/`)),
+  );
+}
+
 export type FolderNode = {
   kind: "folder";
   name: string;

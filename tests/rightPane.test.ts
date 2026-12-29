@@ -91,6 +91,19 @@ test("tracks right-pane back and forward history", async () => {
   assert.equal(get(store).canGoForward, false);
 });
 
+test("deleting the active page preserves navigation to earlier pages", async () => {
+  const store = createRightPaneStore({ getPageView: async (path) => pageView(path) });
+  await store.open("A.md");
+  await store.open("B.md");
+  await store.open("C.md");
+  store.mapPaths((path) => path === "A.md" ? path : null);
+  assert.equal(get(store).pageView, null);
+  assert.equal(get(store).canGoBack, true);
+  await store.goBack();
+  assert.equal(get(store).path, "A.md");
+  assert.equal(get(store).canGoForward, false);
+});
+
 test("records a page only after it opens successfully", async () => {
   const opened: string[] = [];
   const store = createRightPaneStore({

@@ -18,7 +18,7 @@ import {
   restoreTaskStatusInContent,
 } from "../taskStatusChanges.js";
 import type { PageContent, SavePageResult } from "../types";
-import { createNavigationHistory } from "./navigationHistory.js";
+import { createNavigationHistory, type PathMapping } from "./navigationHistory.js";
 
 export type EditorSessionState = {
   path: string | null;
@@ -560,8 +560,11 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
       navigationHistory.clear();
       set(initialState);
     },
-    clearIfPath(path: string) {
-      if (currentState.path !== path) {
+    mapPaths(mapPath: PathMapping) {
+      const availability = navigationHistory.mapPaths(mapPath);
+      const path = currentState.path && mapPath(currentState.path);
+      if (path || !currentState.path) {
+        update((state) => ({ ...state, path, ...availability }));
         return;
       }
 
@@ -570,8 +573,7 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
       pendingImmediateSave = false;
       openSequence += 1;
       activeSave = null;
-      navigationHistory.clear();
-      set(initialState);
+      set({ ...initialState, ...availability });
     },
     reloadFromDisk,
     overwriteDisk,

@@ -9,6 +9,9 @@
   import { saveExpandedFolders, searchPages } from "../api";
   import { toErrorMessage } from "../errors";
   import { trapDialogFocus } from "../dialogFocus";
+  import { workspaceTransition } from "../coreEvents";
+  import { mutationOperations } from "../stores/mutationOperations";
+  import { appUndoStore } from "../stores/appUndo";
   import { taskStore } from "../stores/tasks";
   import { workspaceStore } from "../stores/workspace";
   import { editorSessionStore } from "../stores/editorSession";
@@ -26,6 +29,7 @@
     collectFolderPaths,
     flattenVisibleTree,
     folderExists,
+    nodesAffectDirtyEditor,
     pageNameFromPath,
     type NavigationNode,
   } from "../navigationTree";
@@ -33,6 +37,7 @@
     folderGlyphStyle as folderGlyphStyleForColor,
     inheritedFolderColor,
   } from "../folderColors";
+  import type { PathMapping } from "../stores/navigationHistory";
   import type { PageSortMode, SearchResult, TaskColorName } from "../types";
 
   let workspacePath = "";
@@ -400,37 +405,39 @@
     }
   }
 
-  async function deletePage(path: string, options: { confirmDelete?: boolean } = {}) {
-    const shouldConfirm = options.confirmDelete ?? true;
-    if (
-      shouldConfirm &&
-      !(await confirmWarning(`Delete ${path}? This removes the Markdown file from disk.`))
-    ) {
+  async function withFileOperation(action: () => Promise<boolean>) {
+    if ($workspaceTransition || $workspaceStore.loading || $editorSessionStore.loading ||
+        $rightPaneStore.loading || $appUndoStore.running || mutationOperations.hasPendingChanges()) {
+      showPopupError("Wait for the current operation to finish and try again.");
       return false;
     }
+    workspaceTransition.set(true);
+    try {
+      await tick();
+      return await action();
+    } finally {
+      workspaceTransition.set(false);
+    }
+  }
 
-    const wasEditorPage = $editorSessionStore.path === path;
-    const wasRightPanePage = $rightPaneStore.path === path;
-    browseError = null;
-    editorSessionStore.clearIfPath(path);
-    rightPaneStore.clearIfPath(path);
+  function removeDeletedPaths(mapPath: PathMapping) {
+    editorSessionStore.mapPaths(mapPath);
+    rightPaneStore.mapPaths(mapPath);
+    appUndoStore.mapPaths(mapPath);
+  }
 
+  async function deletePage(path: string) {
     const deletedPath = await workspaceStore.deletePage(path);
-    if (!deletedPath) {
-      if (wasEditorPage) {
-        await editorSessionStore.open(path);
-      }
-      if (wasRightPanePage) {
-        await rightPaneStore.open(path);
-      }
-      return false;
-    }
+    if (!deletedPath) return false;
+    removeDeletedPaths((candidate) => candidate === deletedPath ? null : candidate);
 
     persistNavigation(
       $workspaceStore.pageFavorites.filter((favoritePath) => favoritePath !== deletedPath),
       $workspaceStore.recentPages.filter((recentPath) => recentPath !== deletedPath),
     );
     persistManualPageOrder(removePathFromManualOrder($workspaceStore.manualPageOrder, deletedPath));
+    await rightPaneStore.refresh();
+    void taskStore.refresh();
     return true;
   }
 
@@ -1063,41 +1070,10 @@
     return true;
   }
 
-  async function deleteFolder(path: string, options: { notifyError?: boolean } = {}) {
-    const notifyError = options.notifyError ?? true;
-    const editorPath = $editorSessionStore.path;
-    const rightPanePath = $rightPaneStore.path;
-    const editorWasInFolder = Boolean(editorPath && pathIsInsideFolder(editorPath, path));
-    const rightPaneWasInFolder = Boolean(rightPanePath && pathIsInsideFolder(rightPanePath, path));
-
-    if (editorPath && editorWasInFolder) {
-      editorSessionStore.clearIfPath(editorPath);
-    }
-    if (rightPanePath && rightPaneWasInFolder) {
-      rightPaneStore.clearIfPath(rightPanePath);
-    }
-
+  async function deleteFolder(path: string) {
     const result = await workspaceStore.deleteFolder(path);
-    if (!result) {
-      const message = $workspaceStore.error || "Folder could not be deleted.";
-      const detail = $workspaceStore.errorDetail;
-      if (editorPath && editorWasInFolder) {
-        await editorSessionStore.open(editorPath);
-      }
-      if (rightPanePath && rightPaneWasInFolder) {
-        await rightPaneStore.open(rightPanePath);
-      }
-      if (notifyError) {
-        workspaceStore.clearError();
-        showPopupError(message, detail);
-      }
-      return false;
-    }
-
-    for (const deletedPath of result.deletedPagePaths) {
-      editorSessionStore.clearIfPath(deletedPath);
-      rightPaneStore.clearIfPath(deletedPath);
-    }
+    if (!result) return false;
+    removeDeletedPaths((candidate) => pathIsInsideFolder(candidate, result.deletedPath) ? null : candidate);
     persistNavigation(
       $workspaceStore.pageFavorites.filter(
         (favoritePath) =>
@@ -1242,7 +1218,7 @@
       batchMoveError = "Cannot move a folder into itself.";
       return;
     }
-    if (nodesAffectDirtyEditor(nodes)) {
+    if (nodesAffectDirtyEditor(nodes, $editorSessionStore)) {
       batchMoveError = "Save or resolve the current editor page before moving this selection.";
       return;
     }
@@ -1289,37 +1265,32 @@
     });
   }
 
-  async function deleteSelection() {
-    const nodes = compactSelection(selectedNodes);
-    if (nodes.length === 0) {
-      return;
+  async function deleteSelection(nodes = compactSelection(selectedNodes)) {
+    if (nodes.length === 0) return;
+
+    function blocked() {
+      if (!nodesAffectDirtyEditor(nodes, $editorSessionStore)) return false;
+      showPopupError(`Save or resolve the current editor page '${$editorSessionStore.path}' before deleting this selection. Wait for any save to finish.`);
+      return true;
     }
 
+    if (blocked()) return;
     const label = nodes.length === 1 ? nodes[0].path : `${nodes.length} items`;
-    if (
-      !(await confirmWarning(
-        `Delete ${label}? Folders must be empty. Markdown files are removed from disk.`,
-      ))
-    ) {
+    if (!(await confirmWarning(`Delete ${label}? Folders must be empty. Markdown files are removed from disk.`))) {
       return;
     }
 
-    for (const node of nodesForDelete(nodes)) {
-      const deleted =
-        node.kind === "folder"
-          ? await deleteFolder(node.path, { notifyError: false })
-          : await deletePage(node.path, { confirmDelete: false });
-      if (!deleted) {
-        const message = $workspaceStore.error || "Selection could not be deleted.";
-        const detail = $workspaceStore.errorDetail;
-        workspaceStore.clearError();
-        showPopupError(message, detail);
-        return;
+    await withFileOperation(async () => {
+      // The editor can change while the confirmation dialog is open.
+      if (blocked()) return false;
+      for (const node of nodesForDelete(nodes)) {
+        const deleted = node.kind === "folder" ? await deleteFolder(node.path) : await deletePage(node.path);
+        if (!deleted) return false;
       }
-    }
-
-    selectedPaths = new Set();
-    selectionAnchorPath = null;
+      selectedPaths = new Set();
+      selectionAnchorPath = null;
+      return true;
+    });
   }
 
   function validateFolderPath(path: string) {
@@ -1812,21 +1783,6 @@
     });
   }
 
-  function nodesAffectDirtyEditor(nodes: NavigationNode[]) {
-    if (
-      !$editorSessionStore.path ||
-      !($editorSessionStore.dirty || $editorSessionStore.saving || $editorSessionStore.conflict)
-    ) {
-      return false;
-    }
-
-    return nodes.some((node) =>
-      node.kind === "folder"
-        ? pathIsInsideFolder($editorSessionStore.path ?? "", node.path)
-        : node.path === $editorSessionStore.path,
-    );
-  }
-
   function nodesForDelete(nodes: NavigationNode[]) {
     return [...nodes].sort((left, right) => {
       if (left.kind !== right.kind) {
@@ -2133,15 +2089,7 @@
         if (!node.path) {
           return;
         }
-        if (nodesAffectDirtyEditor([node])) {
-          showPopupError("Save or resolve the current editor page before deleting this folder.");
-          return;
-        }
-        if (
-          await confirmWarning(`Delete empty folder ${node.path}? Non-empty folders are blocked.`)
-        ) {
-          void deleteFolder(node.path);
-        }
+        await deleteSelection([node]);
       }
       return;
     }
@@ -2182,7 +2130,7 @@
     }
 
     if (action === "delete") {
-      void deletePage(node.path);
+      await deleteSelection([node]);
     }
   }
 

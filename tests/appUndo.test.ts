@@ -188,6 +188,17 @@ test("routes status and priority undo through an open editor page", async () => 
   assert.equal(calls.filter((call) => call === "save").length, 4);
 });
 
+test("deleting a page removes only its undo and redo entries", async () => {
+  const { dependencies } = baseHarness(editorState("Inbox.md", "Text"));
+  const store = createAppUndoStore(dependencies);
+  store.recordEditorChange("Other.md");
+  store.recordEditorChange("Inbox.md");
+  await store.undoLast();
+  store.mapPaths((path) => path === "Inbox.md" ? null : path);
+  assert.deepEqual(get(store).undoStack.map(({ path }) => path), ["Other.md"]);
+  assert.equal(get(store).nextRedoLabel, null);
+});
+
 test("disk reload drops only the replaced page's editor and mutation history", async () => {
   const { dependencies } = baseHarness(editorState("Inbox.md", "- [x] Item"));
   const store = createAppUndoStore(dependencies);

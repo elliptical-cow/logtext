@@ -11,6 +11,7 @@ import { getPageView, savePage } from "../api.js";
 import { toErrorMessage } from "../errors.js";
 import type { SourceEdit } from "../types.js";
 import { editorSessionStore } from "./editorSession.js";
+import type { PathMapping } from "./navigationHistory.js";
 import { rightPaneStore } from "./rightPane.js";
 import { taskStore } from "./tasks.js";
 import { workspaceStore } from "./workspace.js";
@@ -152,6 +153,19 @@ export function createAppUndoStore(dependencies: AppUndoDependencies = defaultDe
     },
     recordEditorChange(path: string | null) {
       if (path) append({ kind: "editor-change", path });
+    },
+    mapPaths(mapPath: PathMapping) {
+      const remap = (stack: AppUndoOperation[]) => stack.flatMap((entry) => {
+        const path = mapPath(entry.path);
+        if (!path) return [];
+        return [path === entry.path ? entry : { ...entry, path }];
+      });
+      update((state) => withLabels({
+        ...state,
+        undoStack: remap(state.undoStack),
+        redoStack: remap(state.redoStack),
+        error: null,
+      }));
     },
     discardEditorHistory(path: string | null, reloaded = false) {
       const keep = (operation: AppUndoOperation) =>

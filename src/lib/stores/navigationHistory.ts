@@ -10,6 +10,8 @@ export type NavigationAvailability = {
   canGoForward: boolean;
 };
 
+export type PathMapping = (path: string) => string | null;
+
 export function createNavigationHistory() {
   let backStack: string[] = [];
   let forwardStack: string[] = [];
@@ -23,6 +25,11 @@ export function createNavigationHistory() {
 
   return {
     availability,
+    mapPaths(mapPath: PathMapping) {
+      backStack = backStack.map(mapPath).filter((path) => path !== null);
+      forwardStack = forwardStack.map(mapPath).filter((path) => path !== null);
+      return availability();
+    },
     clear() {
       backStack = [];
       forwardStack = [];
@@ -41,12 +48,12 @@ export function createNavigationHistory() {
       navigate: (targetPath: string) => Promise<boolean>,
     ) {
       const targetPath = backStack.at(-1);
-      if (!targetPath || !currentPath || !(await navigate(targetPath))) {
+      if (!targetPath || !(await navigate(targetPath))) {
         return false;
       }
 
       backStack = backStack.slice(0, -1);
-      forwardStack = [...forwardStack, currentPath];
+      if (currentPath) forwardStack = [...forwardStack, currentPath];
       return true;
     },
     async goForward(
@@ -54,12 +61,12 @@ export function createNavigationHistory() {
       navigate: (targetPath: string) => Promise<boolean>,
     ) {
       const targetPath = forwardStack.at(-1);
-      if (!targetPath || !currentPath || !(await navigate(targetPath))) {
+      if (!targetPath || !(await navigate(targetPath))) {
         return false;
       }
 
       forwardStack = forwardStack.slice(0, -1);
-      backStack = [...backStack, currentPath];
+      if (currentPath) backStack = [...backStack, currentPath];
       return true;
     },
   };
