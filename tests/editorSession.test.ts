@@ -70,6 +70,21 @@ test("publishes the saved page path for dependent multi-page views", async () =>
   assert.deepEqual(changedPaths, ["Inbox.md"]);
 });
 
+test("a failed preview refresh cannot turn a committed write into a failed save", async () => {
+  const store = createEditorSessionStore({
+    openPage: async () => page("original", "h0"),
+    savePage: async (path) => ({ status: "saved", path, contentHash: "h1", modifiedAt: "m1" }),
+    refreshRightPane: async () => { throw new Error("preview unavailable"); },
+    autoSaveDelayMs: 10000,
+  });
+  await store.open("Inbox.md");
+  store.setContent("changed");
+  assert.equal(await store.saveWithHash(), "h1");
+  assert.equal(get(store).dirty, false);
+  assert.equal(get(store).contentHash, "h1");
+  assert.equal(get(store).error, "preview unavailable");
+});
+
 test("saves the same editor page repeatedly with updated content hashes", async () => {
   const saveCalls: Array<{
     content: string;
@@ -602,6 +617,25 @@ test("refreshes a rewritten source and saves against the new hash without adding
   assert.equal(get(store).path, "A.md");
   await store.goForward();
   assert.equal(get(store).path, "C.md");
+});
+
+test("keeps conflict actions after a rewrite reload and overwrite both fail", async () => {
+  const store = createEditorSessionStore({
+    openPage: async (_path, readOnly) => {
+      if (readOnly) throw new Error("read failed");
+      return page("[[B]]", "h0");
+    },
+    savePage: async () => { throw new Error("write failed"); },
+    refreshRightPane: async () => {},
+    autoSaveDelayMs: 10000,
+  });
+  await store.open("Inbox.md");
+  await store.mapPaths((path) => path, ["Inbox.md"]);
+  await store.overwriteDisk();
+  assert.equal(get(store).conflict, true);
+  assert.equal(get(store).content, "[[B]]");
+  assert.equal(get(store).error, "write failed");
+  assert.equal(await store.flush(), false);
 });
 
 test("keeps a new draft when a link rewrite is reloaded during typing", async () => {

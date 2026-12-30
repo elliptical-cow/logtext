@@ -83,9 +83,8 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
   const { subscribe, set, update } = writable<EditorSessionState>(initialState);
   let currentState = initialState;
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
-  let pendingSave = false;
   let pendingImmediateSave = false;
-  let activeSave: Promise<boolean> | null = null;
+  let activeSave: Promise<string | null> | null = null;
   let openSequence = 0;
   const navigationHistory = createNavigationHistory();
 
@@ -100,10 +99,10 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
     }
   }
 
-  function scheduleAutoSave(save: () => Promise<unknown>) {
+  function scheduleAutoSave() {
     clearSaveTimer();
     saveTimer = setTimeout(() => {
-      void save();
+      void saveWithHash(undefined, false);
     }, dependencies.autoSaveDelayMs);
   }
 
@@ -136,15 +135,14 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
     }
 
     if (currentState.dirty) {
-      await save();
+      const saved = await save();
 
-      if (currentState.dirty || currentState.conflict || currentState.error) {
+      if (!saved || currentState.dirty || currentState.conflict) {
         return false;
       }
     }
 
     clearSaveTimer();
-    pendingSave = false;
     // Opening cannot be cancelled at the Tauri boundary. The sequence token
     // prevents a slower, older request from replacing the latest selection.
     const requestId = ++openSequence;
@@ -204,7 +202,11 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
     return !currentState.loading && !currentState.conflict;
   }
 
-  async function save(contentOverride?: string, immediate = true) {
+  async function save(contentOverride?: string) {
+    return (await saveWithHash(contentOverride)) !== null;
+  }
+
+  async function saveWithHash(contentOverride?: string, immediate = true) {
     if (contentOverride !== undefined) {
       update((value) => ({
         ...value,
@@ -216,9 +218,8 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
     const state = currentState;
 
     if (state.saving) {
-      pendingSave = true;
       pendingImmediateSave ||= immediate;
-      return false;
+      return null;
     }
 
     clearSaveTimer();
@@ -231,7 +232,7 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
       !state.modifiedAt ||
       !state.contentHash
     ) {
-      return false;
+      return null;
     }
 
     activeSave = saveSnapshot(state.path, state.content, state.modifiedAt, state.contentHash);
@@ -247,98 +248,66 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
     const requestId = openSequence;
     update((value) => ({ ...value, saving: true, error: null }));
 
+    let result: SavePageResult;
     try {
-      const result = await dependencies.savePage(
-        savePath,
-        savedContent,
-        modifiedAt,
-        contentHash,
-      );
-
-      if (requestId !== openSequence) {
-        return false;
-      }
-      if (result.status === "saved") {
-        let needsFollowUpSave = false;
-
-        update((value) => {
-          if (value.path !== savePath) {
-            return value;
-          }
-
-          // Typing remains enabled during the disk round trip. Preserve those
-          // newer edits and queue another save instead of replacing them with
-          // the just-persisted snapshot.
-          const changedSinceSave = value.content !== savedContent;
-          needsFollowUpSave = changedSinceSave || pendingSave;
-
-          return {
-            ...value,
-            path: result.path,
-            modifiedAt: result.modifiedAt,
-            contentHash: result.contentHash,
-            saving: false,
-            dirty: changedSinceSave,
-            conflict: false,
-            diskContent: null,
-            error: null,
-          };
-        });
-
-        const saveImmediately = pendingImmediateSave;
-        pendingSave = false;
-        pendingImmediateSave = false;
-
-        if (needsFollowUpSave) {
-          if (saveImmediately) {
-            void save();
-          } else {
-            scheduleAutoSave(() => save(undefined, false));
-          }
-        }
-
-        dependencies.notifyPageChanged?.(result.path);
-        await dependencies.refreshPages?.();
-        await dependencies.refreshRightPane();
-        return true;
-      }
-
-      update((value) => {
-        if (value.path !== savePath) {
-          return value;
-        }
-
-        return {
-          ...value,
-          modifiedAt: result.currentModifiedAt,
-          contentHash: result.currentContentHash,
-          saving: false,
-          conflict: true,
-          diskContent: result.diskContent,
-          error: conflictMessage,
-        };
-      });
-      pendingSave = false;
-      pendingImmediateSave = false;
-      return false;
+      result = await dependencies.savePage(savePath, savedContent, modifiedAt, contentHash);
     } catch (error) {
-      if (requestId !== openSequence) {
-        return false;
+      if (requestId === openSequence) {
+        pendingImmediateSave = false;
+        update((state) => ({ ...state, saving: false, error: toErrorMessage(error) }));
       }
-      update((value) => {
-        if (value.path !== savePath) {
-          return value;
-        }
+      return null;
+    }
 
-        return {
-          ...value,
-          saving: false,
-          error: toErrorMessage(error),
-        };
-      });
-      pendingSave = false;
-      pendingImmediateSave = false;
-      return false;
+    if (requestId !== openSequence) return null;
+    const saveImmediately = pendingImmediateSave;
+    pendingImmediateSave = false;
+    if (result.status === "conflict") {
+      update((state) => ({
+        ...state,
+        modifiedAt: result.currentModifiedAt,
+        contentHash: result.currentContentHash,
+        saving: false,
+        conflict: true,
+        diskContent: result.diskContent,
+        error: conflictMessage,
+      }));
+      return null;
+    }
+
+    // Only the snapshot just written is clean. Edits made during the write
+    // must use its hash as their base, even if a refresh takes longer.
+    update((state) => ({
+      ...state,
+      path: result.path,
+      modifiedAt: result.modifiedAt,
+      contentHash: result.contentHash,
+      saving: false,
+      dirty: state.content !== savedContent,
+      conflict: false,
+      diskContent: null,
+      error: null,
+    }));
+    if (currentState.dirty) {
+      if (saveImmediately) {
+        void save();
+      } else {
+        scheduleAutoSave();
+      }
+    }
+    void refreshSavedPage(result.path, requestId);
+    return result.contentHash;
+  }
+
+  async function refreshSavedPage(path: string, requestId: number) {
+    try {
+      dependencies.notifyPageChanged?.(path);
+      await dependencies.refreshPages?.();
+      await dependencies.refreshRightPane();
+    } catch (error) {
+      if (requestId === openSequence && !currentState.error) {
+        update((state) => ({ ...state, error: toErrorMessage(error) }));
+      }
     }
   }
 
@@ -349,9 +318,7 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
     }
 
     if (await readDiskVersion(path, true)) {
-      dependencies.notifyPageChanged?.(path);
-      await dependencies.refreshPages?.();
-      await dependencies.refreshRightPane();
+      await refreshSavedPage(path, openSequence);
     }
   }
 
@@ -424,9 +391,18 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
     }
 
     update((state) => ({ ...state, conflict: false, dirty: true }));
-    if (!(await save()) && currentState.diskContent !== null) {
+    const requestId = openSequence;
+    if (!(await save()) && requestId === openSequence) {
       update((state) => ({ ...state, conflict: true }));
     }
+  }
+
+  function resetSession(availability: ReturnType<typeof navigationHistory.availability>) {
+    clearSaveTimer();
+    pendingImmediateSave = false;
+    openSequence += 1;
+    activeSave = null;
+    set({ ...initialState, ...availability });
   }
 
   return {
@@ -453,7 +429,7 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
       if (saveImmediately) {
         void save();
       } else {
-        scheduleAutoSave(() => save(undefined, false));
+        scheduleAutoSave();
       }
     },
     toggleCheckboxLine(line: number) {
@@ -468,7 +444,7 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
         dirty: true,
         error: null,
       }));
-      scheduleAutoSave(save);
+      scheduleAutoSave();
       return true;
     },
     setCheckboxLine(line: number, checked: boolean) {
@@ -483,7 +459,7 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
         dirty: true,
         error: null,
       }));
-      scheduleAutoSave(save);
+      scheduleAutoSave();
       return true;
     },
     setTaskStatusLine(
@@ -511,7 +487,7 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
         dirty: true,
         error: null,
       }));
-      scheduleAutoSave(save);
+      scheduleAutoSave();
       return result;
     },
     restoreTaskStatusLine(
@@ -539,7 +515,7 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
         dirty: true,
         error: null,
       }));
-      scheduleAutoSave(save);
+      scheduleAutoSave();
       return result;
     },
     setTaskPriorityLine(line: number, priority: string | null, taskStates: string[]) {
@@ -566,19 +542,15 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
         dirty: true,
         error: null,
       }));
-      scheduleAutoSave(save);
+      scheduleAutoSave();
       return true;
     },
     save,
+    saveWithHash,
     flush,
     clear() {
-      clearSaveTimer();
-      pendingSave = false;
-      pendingImmediateSave = false;
-      openSequence += 1;
-      activeSave = null;
       navigationHistory.clear();
-      set(initialState);
+      resetSession(navigationHistory.availability());
     },
     async mapPaths(mapPath: PathMapping, rewrittenPaths: readonly string[] = []) {
       const availability = navigationHistory.mapPaths(mapPath);
@@ -591,12 +563,7 @@ export function createEditorSessionStore(dependencies: EditorSessionDependencies
         return;
       }
 
-      clearSaveTimer();
-      pendingSave = false;
-      pendingImmediateSave = false;
-      openSequence += 1;
-      activeSave = null;
-      set({ ...initialState, ...availability });
+      resetSession(availability);
     },
     reloadFromDisk,
     overwriteDisk,

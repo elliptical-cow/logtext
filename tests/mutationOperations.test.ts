@@ -46,7 +46,7 @@ function harness(editor: EditorState) {
     saveEditor: async () => {
       editor.contentHash = "new";
       calls.push("save");
-      return true;
+      return editor.contentHash;
     },
     toggleCheckbox: async (path, line) => {
       calls.push(`disk-checkbox:${path}:${line}`);
@@ -143,6 +143,18 @@ test("coordinates an editor-backed checkbox change in one operation", async () =
   ]);
 });
 
+test("records the saved snapshot hash even if the editor advances before undo is recorded", async () => {
+  const editor = editorState("Inbox.md");
+  const { dependencies, undoOperations } = harness(editor);
+  dependencies.saveEditor = async () => {
+    editor.content = "later edit";
+    editor.contentHash = "later hash";
+    return "new";
+  };
+  await createMutationOperations(dependencies).toggleCheckbox("Inbox.md", 1, false, "old");
+  assert.deepEqual(undoOperations[0].edit, edit);
+});
+
 test("routes disk-backed status and priority changes through the same policy", async () => {
   const editor = editorState("Other.md");
   const { calls, dependencies, undoOperations } = harness(editor);
@@ -222,7 +234,7 @@ test("does not report success, record undo, refresh, or play sound after a faile
   dependencies.saveEditor = async () => {
     calls.push("save");
     editor.error = "File changed on disk.";
-    return false;
+    return null;
   };
   const operations = createMutationOperations(dependencies);
 

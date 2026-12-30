@@ -59,7 +59,7 @@ export type MutationOperationDependencies = {
     priority: string | null,
     taskStates: string[],
   ) => boolean;
-  saveEditor: () => Promise<boolean>;
+  saveEditor: () => Promise<string | null>;
   toggleCheckbox: typeof toggleCheckbox;
   updateTaskStatus: typeof updateTaskStatus;
   updateTaskPriority: typeof updateTaskPriority;
@@ -94,7 +94,7 @@ const defaultDependencies: MutationOperationDependencies = {
     ),
   setEditorTaskPriority: (line, priority, taskStates) =>
     editorSessionStore.setTaskPriorityLine(line, priority, taskStates),
-  saveEditor: () => editorSessionStore.save(),
+  saveEditor: () => editorSessionStore.saveWithHash(),
   toggleCheckbox,
   updateTaskStatus,
   updateTaskPriority,
@@ -335,10 +335,8 @@ async function saveEditorChange(
   dependencies: MutationOperationDependencies,
 ): Promise<SourceEdit | null> {
   const change = minimalTextChange(before.content, dependencies.getEditorState().content);
-  if (!change || !before.contentHash || !(await dependencies.saveEditor())) {
-    return null;
-  }
-  const afterHash = dependencies.getEditorState().contentHash;
+  if (!change || !before.contentHash) return null;
+  const afterHash = await dependencies.saveEditor();
   if (!afterHash) return null;
   return {
     from: change.from,
