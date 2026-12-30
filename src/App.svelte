@@ -903,6 +903,16 @@
 {/if}
 
 <ErrorDialog
+  title="Editor Error"
+  message={$editorSessionStore.error}
+  onClose={() => editorSessionStore.clearError()}
+  secondaryActionLabel={$editorSessionStore.conflict ? "Reload from disk" : null}
+  onSecondaryAction={$editorSessionStore.conflict ? () => editorSessionStore.reloadFromDisk() : null}
+  primaryActionLabel={$editorSessionStore.conflict ? "Overwrite disk" : null}
+  onPrimaryAction={$editorSessionStore.conflict ? () => editorSessionStore.overwriteDisk() : null}
+/>
+
+<ErrorDialog
   title="Logtext Error"
   message={$appErrorStore.message}
   detail={$appErrorStore.detail}

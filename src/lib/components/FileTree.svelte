@@ -957,7 +957,7 @@
   async function changePath(action: () => Promise<MovePageResult | RenameFolderResult | null>) {
     return withFileOperation(async () => {
       if (!(await editorSessionStore.flush())) {
-        showPopupError($editorSessionStore.error ?? "Save or resolve the editor page before changing paths.");
+        if ($editorSessionStore.conflict) editorSessionStore.showConflict();
         return false;
       }
       const result = await action();

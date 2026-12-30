@@ -24,7 +24,7 @@ test("editor backlinks refresh after a successful shared mutation", () => {
     editorPane,
     /if \(result\.status === "changed"\) \{\s*await loadEditorPageView\(\$editorSessionStore\.path\);/,
   );
-  assert.match(editorPane, /message=\{\$editorSessionStore\.error \?\? mutationError \?\? pageViewError\}/);
+  assert.match(editorPane, /message=\{\$editorSessionStore\.error \? null : mutationError \?\? pageViewError\}/);
 });
 
 test("editor backlink refreshes keep the existing view mounted", () => {

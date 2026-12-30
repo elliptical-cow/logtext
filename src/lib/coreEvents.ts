@@ -614,8 +614,8 @@ async function finishWorkspaceAction(action: () => Promise<void>) {
       await action();
     } else if (get(editorSessionStore).conflict) {
       editorSessionStore.showConflict();
-    } else {
-      await message(get(editorSessionStore).error ?? "Wait for the current page to finish loading.", {
+    } else if (get(editorSessionStore).loading) {
+      await message("Wait for the current page to finish loading.", {
         title: "Logtext",
         kind: "warning",
       });

@@ -211,6 +211,10 @@ test("flush refuses to leave a conflicted page or a failed save", async () => {
   assert.equal(await store.flush(), false);
   assert.equal(get(store).content, "draft");
   assert.equal(get(store).dirty, true);
+  assert.equal(get(store).error, "disk unavailable");
+  store.clearError();
+  assert.equal(get(store).error, null);
+  assert.equal(get(store).content, "draft");
 });
 
 test("queues a follow-up autosave when content changes during an in-flight save", async () => {

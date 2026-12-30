@@ -100,6 +100,8 @@ test("keeps hidden pane components mounted and wires accessible menu actions", (
   assert.match(app, /hidden=\{!\$workspaceStore\.navigationLayout\.leftPaneVisible\}/);
   assert.match(app, /hidden=\{!\$workspaceStore\.navigationLayout\.middlePaneVisible\}/);
   assert.match(app, /hidden=\{!\$workspaceStore\.navigationLayout\.rightPaneVisible\}/);
+  assert.match(app, /<\/main>[\s\S]*<ErrorDialog\s+title="Editor Error"\s+message=\{\$editorSessionStore\.error\}/);
+  assert.doesNotMatch(editorPane, /message=\{\$editorSessionStore\.error\s*\?\?/);
   assert.match(app, /class="workspace-pane-rail"/);
   assert.match(app, /<PaneVisibilityButton pane="left" expanded=\{false\}/);
   assert.match(app, /<PaneVisibilityButton pane="middle" expanded=\{false\}/);

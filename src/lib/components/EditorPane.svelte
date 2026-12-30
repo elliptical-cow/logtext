@@ -103,10 +103,6 @@
   }
 
   function closeErrorDialog() {
-    if ($editorSessionStore.error) {
-      editorSessionStore.clearError();
-      return;
-    }
     if (mutationError) {
       mutationError = null;
       return;
@@ -222,12 +218,8 @@
   </div>
   <ErrorDialog
     title="Editor Error"
-    message={$editorSessionStore.error ?? mutationError ?? pageViewError}
+    message={$editorSessionStore.error ? null : mutationError ?? pageViewError}
     onClose={closeErrorDialog}
-    secondaryActionLabel={$editorSessionStore.conflict ? "Reload from disk" : null}
-    onSecondaryAction={$editorSessionStore.conflict ? () => editorSessionStore.reloadFromDisk() : null}
-    primaryActionLabel={$editorSessionStore.conflict ? "Overwrite disk" : null}
-    onPrimaryAction={$editorSessionStore.conflict ? () => editorSessionStore.overwriteDisk() : null}
   />
   <div class="editor-scroll">
     <CodeMirrorEditor
