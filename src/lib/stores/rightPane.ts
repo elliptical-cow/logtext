@@ -75,12 +75,13 @@ export function createRightPaneStore(dependencies: RightPaneDependencies = defau
       if (requestId !== requestSequence) {
         return false;
       }
-      if (options.recordHistory !== false && previousPath && previousPath !== path) {
-        navigationHistory.record(previousPath, path);
+      const canonicalPath = pageView.page.path;
+      if (options.recordHistory !== false) {
+        navigationHistory.record(previousPath, canonicalPath);
       }
       const historyAvailability = navigationHistory.availability();
       set({
-        path,
+        path: canonicalPath,
         pendingPath: null,
         pageView,
         revealLine: options.line ?? null,
@@ -89,7 +90,7 @@ export function createRightPaneStore(dependencies: RightPaneDependencies = defau
         ...historyAvailability,
         error: null,
       });
-      dependencies.recordPageOpened?.(pageView.page.path);
+      dependencies.recordPageOpened?.(canonicalPath);
       return true;
     } catch (error) {
       if (requestId !== requestSequence) {

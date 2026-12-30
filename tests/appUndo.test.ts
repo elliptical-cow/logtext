@@ -188,6 +188,19 @@ test("routes status and priority undo through an open editor page", async () => 
   assert.equal(calls.filter((call) => call === "save").length, 4);
 });
 
+test("renaming a page drops obsolete CodeMirror markers and keeps rendered edits", () => {
+  const { dependencies } = baseHarness(editorState("Inbox.md", "Text"));
+  const store = createAppUndoStore(dependencies);
+  const operation = {
+    kind: "task-status" as const, path: "Inbox.md", line: 1, edit: edit("TODO", "DONE"),
+  };
+  store.push(operation);
+  store.recordEditorChange("Inbox.md");
+  store.mapPaths((path) => path === "Inbox.md" ? "Notes.md" : path);
+  assert.deepEqual(get(store).undoStack, [{ ...operation, path: "Notes.md" }]);
+  assert.equal(get(store).nextUndoLabel, "Change Task State");
+});
+
 test("deleting a page removes only its undo and redo entries", async () => {
   const { dependencies } = baseHarness(editorState("Inbox.md", "Text"));
   const store = createAppUndoStore(dependencies);

@@ -51,6 +51,19 @@ test("keeps path and view consistent across journal, regular page, and journal",
   assert.equal(get(store).loading, false);
 });
 
+test("uses the resolved path for navigation and renaming after opening a wiki link", async () => {
+  const store = createRightPaneStore({
+    getPageView: async (path) => pageView(path === "notes.md" ? "Notes.md" : path),
+  });
+  await store.open("Notes.md");
+  await store.open("notes.md");
+  assert.equal(get(store).path, "Notes.md");
+  assert.equal(get(store).canGoBack, false);
+  store.mapPaths((path) => path === "Notes.md" ? "Archive.md" : path);
+  await store.refresh();
+  assert.equal(get(store).pageView?.page.path, "Archive.md");
+});
+
 test("preserves the loaded page when a pending right-pane navigation fails", async () => {
   const journalRequest = deferred<PageView>();
   const store = createRightPaneStore({

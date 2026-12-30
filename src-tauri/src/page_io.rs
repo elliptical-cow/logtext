@@ -32,6 +32,7 @@ pub(crate) fn open_page_in_workspace(
     path: String,
     read_only: bool,
 ) -> Result<PageContentDto, String> {
+    let path = workspace.pages.resolve_path(&path)?.unwrap_or(path);
     let absolute_path = workspace_write_path(&workspace.root, &path)
         .ok_or_else(|| "Invalid page path".to_string())?;
     if !absolute_path.is_file() {
@@ -196,7 +197,11 @@ mod tests {
         assert_eq!(reloaded.content_hash, content_hash("external text"));
         assert_eq!(fs::read_to_string(&path).unwrap(), "external text");
 
-        let opened = open_page_in_workspace(&mut workspace, "Inbox.md".into(), false).unwrap();
+        workspace
+            .pages
+            .insert_page("Inbox.md".into(), "external text");
+        let opened = open_page_in_workspace(&mut workspace, "inbox.md".into(), false).unwrap();
+        assert_eq!(opened.path, "Inbox.md");
         assert_eq!(opened.content, "# Inbox\n\nexternal text");
         assert_eq!(fs::read_to_string(path).unwrap(), opened.content);
         fs::remove_dir_all(root).unwrap();

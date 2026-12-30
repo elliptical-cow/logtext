@@ -4,6 +4,7 @@
 //! and synchronize derived state. Recovery paths rebuild the indexes when a
 //! multi-file operation cannot finish cleanly.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -19,7 +20,7 @@ use crate::index::page_index::{default_h1_for_path, Page, PageIndex};
 use crate::parser::wiki_links::rewrite_wiki_link_targets;
 use crate::workspace::paths::{
     case_insensitive_key, folder_path_from_target, markdown_path_from_page_target,
-    page_key_from_link_target, page_key_from_relative_path, workspace_write_path,
+    page_key_from_relative_path, workspace_write_path,
 };
 use crate::workspace::scanner::scan_workspace_excluding;
 use crate::workspace_config::{save_workspace_config, WorkspaceConfig};
@@ -175,7 +176,7 @@ pub(crate) fn delete_page_in_workspace(
 
     workspace.remove_indexed_page(&resolved_path);
     let folder_error = refresh_workspace_folders(workspace).err();
-    let warning = apply_config(workspace, config).or(folder_error);
+    let warning = combine_warnings(apply_config(workspace, config), folder_error);
 
     Ok(DeletePageResultDto {
         navigation: (&workspace.config).into(),
@@ -225,7 +226,7 @@ pub(crate) fn delete_folder_in_workspace(
     })?;
 
     let index_error = reindex_after_file_operation(workspace).err();
-    let warning = apply_config(workspace, config).or(index_error);
+    let warning = combine_warnings(apply_config(workspace, config), index_error);
 
     Ok(DeleteFolderResultDto {
         navigation: (&workspace.config).into(),
@@ -252,12 +253,8 @@ pub(crate) fn move_page_in_workspace(
         .rsplit('/')
         .next()
         .ok_or_else(|| invalid_page_path(&path))?;
-    let target_folder = target_folder.trim().trim_matches('/');
-    let target_path = if target_folder.is_empty() {
-        file_name.to_string()
-    } else {
-        format!("{target_folder}/{file_name}")
-    };
+    let target_folder = normalize_move_target(&target_folder)?;
+    let target_path = child_path(&target_folder, file_name);
 
     move_page_to_path(workspace, resolved_path, target_path)
 }
@@ -287,8 +284,6 @@ fn move_page_to_path(
     ensure_valid_journal_page_target(workspace, &target_path)?;
     ensure_page_outside_media_folder(workspace, &target_path)?;
 
-    let source_key = page_key_from_relative_path(&resolved_path)
-        .ok_or_else(|| invalid_page_path(&resolved_path))?;
     ensure_page_target_available(&workspace.pages, &target_path, Some(&resolved_path))?;
 
     let source_absolute_path = workspace_write_path(&workspace.root, &resolved_path)
@@ -309,7 +304,7 @@ fn move_page_to_path(
     check_writable(&source_absolute_path, &resolved_path)?;
     let plan = prepare_link_rewrites(
         workspace,
-        &[(source_key, target_path.clone())],
+        &HashMap::from([(resolved_path.clone(), target_path.clone())]),
         &resolved_path,
         &target_path,
     )?;
@@ -344,9 +339,8 @@ fn move_page_to_path(
         })?;
     let mut links = rewrite_links_to_targets_with_recovery(workspace, plan);
     let folder_error = refresh_workspace_folders(workspace).err();
-    links.warning = apply_config(workspace, config)
-        .or(links.warning)
-        .or(folder_error);
+    links.warning = combine_warnings(links.warning, folder_error);
+    links.warning = combine_warnings(links.warning, apply_config(workspace, config));
     let page = workspace
         .pages
         .get_by_path(&target_path)
@@ -370,13 +364,7 @@ pub(crate) fn move_folder_in_workspace(
     target_folder: String,
 ) -> AppResult<RenameFolderResultDto> {
     let old_folder = normalize_folder_path(&path)?;
-    let target_folder = target_folder.trim().trim_matches('/').replace('\\', "/");
-    if target_folder
-        .split('/')
-        .any(|segment| !segment.is_empty() && normalized_folder_name(segment).is_err())
-    {
-        return Err(invalid_folder_path(&target_folder));
-    }
+    let target_folder = normalize_move_target(&target_folder)?;
     if target_folder == old_folder || target_folder.starts_with(&format!("{old_folder}/")) {
         return Err(AppError::invalid_path(
             "A folder cannot be moved into itself. Choose a different target folder.",
@@ -386,11 +374,7 @@ pub(crate) fn move_folder_in_workspace(
         .rsplit('/')
         .next()
         .ok_or_else(|| invalid_folder_path(&old_folder))?;
-    let new_folder = if target_folder.is_empty() {
-        folder_name.to_string()
-    } else {
-        format!("{target_folder}/{folder_name}")
-    };
+    let new_folder = child_path(&target_folder, folder_name);
 
     move_folder_to_path(workspace, old_folder, new_folder)
 }
@@ -450,7 +434,7 @@ fn move_folder_to_path(
         .into_iter()
         .filter(|page| page.path.starts_with(&old_folder_prefix))
         .collect();
-    let mut target_rewrites = Vec::new();
+    let mut target_rewrites = HashMap::new();
     for page in &pages_to_rename {
         let suffix = page.path.strip_prefix(&old_folder_prefix).ok_or_else(|| {
             AppError::internal(
@@ -463,7 +447,7 @@ fn move_folder_to_path(
         })?;
         let new_page_path = format!("{new_folder}/{suffix}");
         ensure_page_target_available(&workspace.pages, &new_page_path, Some(&page.path))?;
-        target_rewrites.push((page.key.clone(), new_page_path));
+        target_rewrites.insert(page.path.clone(), new_page_path);
     }
 
     let old_absolute_path = workspace_write_path(&workspace.root, &old_folder)
@@ -515,7 +499,7 @@ fn move_folder_to_path(
         },
     };
 
-    links.warning = apply_config(workspace, config).or(links.warning);
+    links.warning = combine_warnings(links.warning, apply_config(workspace, config));
     Ok(RenameFolderResultDto {
         navigation: (&workspace.config).into(),
         old_path: old_folder,
@@ -600,6 +584,23 @@ fn apply_config(
     })
 }
 
+fn combine_warnings(first: Option<AppError>, second: Option<AppError>) -> Option<AppError> {
+    let (mut first, second) = match (first, second) {
+        (Some(first), Some(second)) => (first, second),
+        (first, second) => return first.or(second),
+    };
+    first.message.push('\n');
+    first.message.push_str(&second.message);
+    if let Some(detail) = second.detail {
+        let combined = first.detail.get_or_insert_with(String::new);
+        if !combined.is_empty() {
+            combined.push('\n');
+        }
+        combined.push_str(&detail);
+    }
+    Some(first)
+}
+
 fn check_writable(path: &Path, relative_path: &str) -> AppResult<()> {
     crate::atomic_write::writable_file(path).map_err(|error| {
         AppError::io(
@@ -612,7 +613,7 @@ fn check_writable(path: &Path, relative_path: &str) -> AppResult<()> {
 
 fn prepare_link_rewrites(
     workspace: &WorkspaceState,
-    targets: &[(String, String)],
+    targets: &HashMap<String, String>,
     old_path: &str,
     new_path: &str,
 ) -> AppResult<Vec<LinkRewrite>> {
@@ -663,7 +664,7 @@ fn rewrite_links_to_targets_with_recovery(
 
 fn collect_link_rewrite_plan(
     workspace: &WorkspaceState,
-    target_rewrites: &[(String, String)],
+    target_rewrites: &HashMap<String, String>,
 ) -> AppResult<Vec<LinkRewrite>> {
     let mut rewrite_plan = Vec::new();
 
@@ -677,7 +678,12 @@ fn collect_link_rewrite_plan(
             )
         })?;
         let (rewritten, replacements) = rewrite_wiki_link_targets(&content, |target| {
-            replacement_target_for_link(target, target_rewrites)
+            // Only rewrite links that resolve to the moved page, even on a
+            // filesystem where two distinct files share a case-insensitive key.
+            let path = workspace.pages.resolve_path(target).ok().flatten()?;
+            target_rewrites
+                .get(&path)
+                .map(|new| page_path_to_link_target(new))
         });
 
         if replacements == 0 {
@@ -694,17 +700,6 @@ fn collect_link_rewrite_plan(
     }
 
     Ok(rewrite_plan)
-}
-
-fn replacement_target_for_link(
-    target: &str,
-    target_rewrites: &[(String, String)],
-) -> Option<String> {
-    let target_key = page_key_from_link_target(target)?;
-    target_rewrites
-        .iter()
-        .find(|(old_key, _)| old_key == &target_key)
-        .map(|(_, new_page_path)| page_path_to_link_target(new_page_path))
 }
 
 fn ensure_page_target_available(
@@ -852,6 +847,22 @@ fn renamed_folder_path(current_path: &str, new_name: &str) -> AppResult<String> 
     })
 }
 
+fn normalize_move_target(path: &str) -> AppResult<String> {
+    let path = path.trim().trim_matches('/').replace('\\', "/");
+    if path.is_empty() {
+        return Ok(path);
+    }
+    normalize_folder_path(&path)
+}
+
+fn child_path(folder: &str, name: &str) -> String {
+    if folder.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{folder}/{name}")
+    }
+}
+
 fn normalize_folder_path(path: &str) -> AppResult<String> {
     let normalized = path.trim().trim_matches('/');
     if normalized.is_empty() {
@@ -957,6 +968,17 @@ mod tests {
     use crate::index::page_index::PageIndex;
 
     static TEMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    #[test]
+    fn reports_both_link_and_configuration_failures_after_a_move() {
+        let warning = combine_warnings(
+            Some(AppError::io("Links failed", "Source.md")),
+            Some(AppError::io("Configuration failed", ".config")),
+        )
+        .unwrap();
+        assert_eq!(warning.message, "Links failed\nConfiguration failed");
+        assert_eq!(warning.detail.as_deref(), Some("Source.md\n.config"));
+    }
 
     #[test]
     fn accepts_only_real_calendar_date_names_in_the_journal_folder() {
@@ -1249,7 +1271,7 @@ mod tests {
 
         let plan = collect_link_rewrite_plan(
             &workspace,
-            &[("alpha".to_string(), "archive/Alpha.md".to_string())],
+            &HashMap::from([("Alpha.md".to_string(), "archive/Alpha.md".to_string())]),
         )
         .unwrap();
         let result = rewrite_links_to_targets_with_recovery(&mut workspace, plan);
@@ -1299,7 +1321,7 @@ mod tests {
 
         let plan = collect_link_rewrite_plan(
             &workspace,
-            &[("alpha".to_string(), "archive/Alpha.md".to_string())],
+            &HashMap::from([("Alpha.md".to_string(), "archive/Alpha.md".to_string())]),
         )
         .unwrap();
         let result = rewrite_links_to_targets_with_recovery(&mut workspace, plan);
@@ -1663,6 +1685,69 @@ mod tests {
             2
         );
 
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn link_rewrites_respect_exact_paths_and_leave_ambiguous_targets_alone() {
+        let root = temp_workspace();
+        fs::write(
+            root.join("Source.md"),
+            "[[Alpha.md]] [[alpha.md]] [[ALPHA]]",
+        )
+        .unwrap();
+        let workspace = WorkspaceState {
+            root: root.clone(),
+            config: WorkspaceConfig::default(),
+            folders: Vec::new(),
+            pages: PageIndex::from_paths(vec![
+                "Alpha.md".into(),
+                "alpha.md".into(),
+                "Source.md".into(),
+            ]),
+            backlinks: BacklinkIndex::default(),
+            contents: ContentSnapshot::default(),
+        };
+        fs::write(root.join("Alpha.md"), "# Alpha").unwrap();
+        fs::write(root.join("alpha.md"), "# alpha").unwrap();
+        let plan = collect_link_rewrite_plan(
+            &workspace,
+            &HashMap::from([("Alpha.md".into(), "New.md".into())]),
+        )
+        .unwrap();
+        assert_eq!(plan.len(), 1);
+        assert_eq!(plan[0].rewritten, "[[New]] [[alpha.md]] [[ALPHA]]");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn move_validates_the_same_path_that_will_be_written_and_indexed() {
+        let root = temp_workspace();
+        let mut workspace = WorkspaceState {
+            root: root.clone(),
+            config: WorkspaceConfig::default(),
+            folders: Vec::new(),
+            pages: PageIndex::default(),
+            backlinks: BacklinkIndex::default(),
+            contents: ContentSnapshot::default(),
+        };
+        create_page_in_workspace(&mut workspace, "a.md".into()).unwrap();
+        create_folder_in_workspace(&mut workspace, "work".into()).unwrap();
+        for folder in ["./media", "./journal", "archive//notes", "archive/./notes"] {
+            assert!(move_page_in_workspace(&mut workspace, "a.md".into(), folder.into()).is_err());
+            assert!(
+                move_folder_in_workspace(&mut workspace, "work".into(), folder.into()).is_err()
+            );
+        }
+        assert!(root.join("a.md").is_file());
+        assert!(root.join("work").is_dir());
+        assert!(!root.join("media").exists());
+        assert!(!root.join("journal").exists());
+        assert!(!root.join("archive").exists());
+        let moved =
+            move_page_in_workspace(&mut workspace, "a.md".into(), "work\\notes".into()).unwrap();
+        assert_eq!(moved.page.path, "work/notes/a.md");
+        assert!(root.join("work/notes/a.md").is_file());
         fs::remove_dir_all(root).unwrap();
     }
 

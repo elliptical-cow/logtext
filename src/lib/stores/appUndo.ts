@@ -157,7 +157,8 @@ export function createAppUndoStore(dependencies: AppUndoDependencies = defaultDe
     mapPaths(mapPath: PathMapping) {
       const remap = (stack: AppUndoOperation[]) => stack.flatMap((entry) => {
         const path = mapPath(entry.path);
-        if (!path) return [];
+        // CodeMirror resets its local history when the document path changes.
+        if (!path || (entry.kind === "editor-change" && path !== entry.path)) return [];
         return [path === entry.path ? entry : { ...entry, path }];
       });
       update((state) => withLabels({
