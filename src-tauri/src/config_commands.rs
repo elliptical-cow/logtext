@@ -297,9 +297,11 @@ pub fn save_folder_colors_config(
 pub fn save_workspace_session_config(
     last_editor_path: Option<String>,
     last_right_pane_path: Option<String>,
+    expected_workspace_root: String,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     state.with_workspace_mut(|workspace| {
+        workspace.check_root(Some(&expected_workspace_root))?;
         workspace.config.last_editor_path = normalize_optional_page_path(last_editor_path);
         workspace.config.last_right_pane_path = normalize_optional_page_path(last_right_pane_path);
         save_workspace_config(&workspace.root, &workspace.config)

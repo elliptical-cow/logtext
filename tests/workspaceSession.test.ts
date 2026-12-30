@@ -18,6 +18,7 @@ test("a completed move updates journal and session paths even with a link warnin
       __TAURI_INTERNALS__: {
         invoke: async (command: string) => {
           if (command === "open_workspace") return { root: "A", pages: [], journalFolder: "journal" };
+          if (command === "list_pages") return [];
           if (command === "move_folder") {
             return {
               navigation, pages: [], folders: ["archive/journal"], diagnostics: [],
@@ -40,6 +41,8 @@ test("a completed move updates journal and session paths even with a link warnin
     assert.deepEqual(get(workspaceStore).folderColors, navigation.folderColors);
     assert.deepEqual(get(workspaceStore).lastOpenedAt, navigation.lastOpenedAt);
     assert.equal(get(workspaceStore).errorDetail, "Source.md");
+    await workspaceStore.refreshPages();
+    assert.equal(get(workspaceStore).error, "Link update failed");
     assert.equal(await workspaceStore.deletePage(navigation.lastEditorPath), null);
     assert.equal(get(workspaceStore).lastEditorPath, navigation.lastEditorPath);
   } finally {

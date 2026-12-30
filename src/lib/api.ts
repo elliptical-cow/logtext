@@ -210,10 +210,12 @@ export function saveManualPageOrderConfig(
 export function saveWorkspaceSessionConfig(
   lastEditorPath: string | null,
   lastRightPanePath: string | null,
+  expectedWorkspaceRoot: string,
 ): Promise<void> {
   return invokeTauri<void>("save_workspace_session_config", {
     lastEditorPath,
     lastRightPanePath,
+    expectedWorkspaceRoot,
   });
 }
 

@@ -128,7 +128,7 @@
     void restoreWorkspaceSession();
   }
   $: scheduleWorkspaceSessionSave(
-    $workspaceStore.root,
+    $workspaceTransition ? null : $workspaceStore.root,
     $editorSessionStore.path,
     $rightPaneStore.path,
   );
@@ -672,6 +672,7 @@
     editorPath: string | null,
     rightPanePath: string | null,
   ) {
+    clearWorkspaceSessionSaveTimer();
     if (!root || restoringWorkspaceSession) {
       return;
     }
@@ -681,9 +682,9 @@
       return;
     }
 
-    clearWorkspaceSessionSaveTimer();
     sessionSaveTimer = setTimeout(() => {
       sessionSaveTimer = null;
+      if (get(workspaceTransition) || get(workspaceStore).root !== root) return;
       lastSavedSessionKey = sessionKey;
       void workspaceStore.saveWorkspaceSession(editorPath, rightPanePath);
     }, 300);

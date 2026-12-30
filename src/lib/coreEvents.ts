@@ -108,30 +108,7 @@ export async function setupCoreEvents() {
 
   await onCoreEvent(
     "menu-close-workspace",
-    userAction("Could not close the workspace", async () => {
-      const editor = get(editorSessionStore);
-      if (editor.saving) {
-        await message("Wait for the current save to finish before closing the workspace.", {
-          title: "Logtext",
-          kind: "warning",
-        });
-        return;
-      }
-
-      if (
-        (editor.dirty || editor.conflict) &&
-        !(await confirmDialog("Close workspace and discard unsaved editor changes?", {
-          title: "Logtext",
-          kind: "warning",
-        }))
-      ) {
-        return;
-      }
-
-      await closeWorkspace();
-      clearWorkspaceViews();
-      workspaceStore.clear();
-    }),
+    userAction("Could not close the workspace", () => withWorkspaceTransition(closeCurrentWorkspace)),
   );
 
   await onCoreEvent("menu-save", async () => {
@@ -597,7 +574,45 @@ async function openWorkspaceFromDialog() {
   }
 }
 
+async function closeCurrentWorkspace() {
+  const editor = get(editorSessionStore);
+  if (editor.saving || editor.loading) {
+    await message("Wait for the current page operation to finish before closing the workspace.", {
+      title: "Logtext",
+      kind: "warning",
+    });
+    return;
+  }
+  if (
+    (editor.dirty || editor.conflict) &&
+    !(await confirmDialog("Close workspace and discard unsaved editor changes?", {
+      title: "Logtext",
+      kind: "warning",
+    }))
+  ) {
+    return;
+  }
+  await closeWorkspace();
+  clearWorkspaceViews();
+  workspaceStore.clear();
+}
+
 async function finishWorkspaceAction(action: () => Promise<void>) {
+  await withWorkspaceTransition(async () => {
+    if (await editorSessionStore.flush()) {
+      await action();
+    } else if (get(editorSessionStore).conflict) {
+      editorSessionStore.showConflict();
+    } else if (get(editorSessionStore).loading) {
+      await message("Wait for the current page to finish loading.", {
+        title: "Logtext",
+        kind: "warning",
+      });
+    }
+  });
+}
+
+async function withWorkspaceTransition(action: () => Promise<void>) {
   if (get(workspaceTransition)) {
     return;
   }
@@ -610,16 +625,7 @@ async function finishWorkspaceAction(action: () => Promise<void>) {
       });
       return;
     }
-    if (await editorSessionStore.flush()) {
-      await action();
-    } else if (get(editorSessionStore).conflict) {
-      editorSessionStore.showConflict();
-    } else if (get(editorSessionStore).loading) {
-      await message("Wait for the current page to finish loading.", {
-        title: "Logtext",
-        kind: "warning",
-      });
-    }
+    await action();
   } finally {
     workspaceTransition.set(false);
   }

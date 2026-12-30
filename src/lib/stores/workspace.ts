@@ -359,7 +359,7 @@ function createWorkspaceStore() {
       try {
         const pages = await listPages();
         if (requestGeneration === generation) {
-          update((state) => ({ ...state, pages, error: null }));
+          update((state) => ({ ...state, pages }));
         }
       } catch (error) {
         if (requestGeneration !== generation) {
@@ -527,11 +527,14 @@ function createWorkspaceStore() {
       }
     },
     async saveWorkspaceSession(lastEditorPath: string | null, lastRightPanePath: string | null) {
+      const root = currentState.root;
+      if (!root) return;
       update((state) => ({ ...state, lastEditorPath, lastRightPanePath, error: null }));
 
       try {
-        await saveWorkspaceSessionConfig(lastEditorPath, lastRightPanePath);
+        await saveWorkspaceSessionConfig(lastEditorPath, lastRightPanePath, root);
       } catch (error) {
+        if (currentState.root !== root) return;
         update((state) => ({
           ...state,
           ...configSaveError("workspace session", error),
