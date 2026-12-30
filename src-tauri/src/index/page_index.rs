@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use crate::parser::blocks::headings_by_line;
 use crate::workspace::paths::page_key_from_relative_path;
 use crate::{Diagnostic, DiagnosticSeverity};
 
@@ -184,12 +185,9 @@ fn capitalize_first(value: &str) -> String {
 }
 
 fn first_h1(markdown: &str) -> Option<String> {
-    markdown.lines().find_map(|line| {
-        let trimmed = line.trim();
-        let title = trimmed.strip_prefix("# ")?;
-        let title = title.trim();
-        (!title.is_empty()).then(|| title.to_string())
-    })
+    headings_by_line(markdown)
+        .flatten()
+        .find_map(|(level, title)| (level == 1).then(|| title.to_owned()))
 }
 
 #[cfg(test)]
@@ -228,6 +226,15 @@ mod tests {
                 .title,
             "Rollout Alpha"
         );
+    }
+
+    #[test]
+    fn ignores_protected_headings_and_preserves_a_literal_hash_in_the_title() {
+        let examples = "~~~\n# Code\n~~~\n$$\n# Math\n$$";
+        assert!(markdown_with_default_h1(examples, "Notes.md").is_some());
+        let markdown = format!("{examples}\n# C# ###\n# Later");
+        assert_eq!(first_h1(&markdown).as_deref(), Some("C#"));
+        assert!(markdown_with_default_h1(&markdown, "Notes.md").is_none());
     }
 
     #[test]

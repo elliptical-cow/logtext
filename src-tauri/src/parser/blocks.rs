@@ -82,21 +82,29 @@ impl ProtectedLines {
     }
 }
 
+pub(crate) fn headings_by_line(markdown: &str) -> impl Iterator<Item = Option<(usize, &str)>> {
+    let mut protected = ProtectedLines::default();
+    markdown.lines().map(move |line| {
+        if protected.contains(line) {
+            None
+        } else {
+            parse_heading(line)
+        }
+    })
+}
+
 pub(crate) fn heading_contexts_by_line(markdown: &str) -> Vec<Vec<String>> {
     let mut headings = Vec::new();
-    let mut protected = ProtectedLines::default();
     let mut contexts = Vec::new();
-    for line in markdown.lines() {
-        if !protected.contains(line) {
-            if let Some((level, heading)) = parse_heading(line) {
-                while headings
-                    .last()
-                    .is_some_and(|(previous, _)| *previous >= level)
-                {
-                    headings.pop();
-                }
-                headings.push((level, heading));
+    for heading in headings_by_line(markdown) {
+        if let Some((level, heading)) = heading {
+            while headings
+                .last()
+                .is_some_and(|(previous, _)| *previous >= level)
+            {
+                headings.pop();
             }
+            headings.push((level, heading));
         }
         contexts.push(
             headings
@@ -115,7 +123,13 @@ pub(crate) fn parse_heading(line: &str) -> Option<(usize, &str)> {
         return None;
     }
 
-    let heading = trimmed[level + 1..].trim().trim_end_matches('#').trim();
+    let text = trimmed[level..].trim_end();
+    let without_closing = text.trim_end_matches('#');
+    let heading = if without_closing.ends_with(char::is_whitespace) {
+        without_closing.trim()
+    } else {
+        text.trim()
+    };
     (!heading.is_empty()).then_some((level, heading))
 }
 
